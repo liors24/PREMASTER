@@ -1369,3 +1369,6 @@ body.is-scrolling .grid-mark i { animation-play-state: paused; }
 .grid-mark i { width: min(62%, 600px); }
 .grid-mark svg { filter: none !important; opacity: .075 !important; color: #2F5BD3 !important; shape-rendering: geometricPrecision; }
 :root[data-theme="dark"] .grid-mark svg { opacity: .09 !important; color: #A9C4FF !important; }
+/* מסך בחירת תיקיית הנתונים (קובץ מקומי) */
+#fldGo { height: 46px; font-size: 15px; margin-top: 6px; }
+.gate-form .form-card p.muted { line-height: 1.65; }

@@ -167,9 +167,36 @@
     readConnectLink();
     app.innerHTML = `<div class="boot"><div class="boot-mark">${fanSvg(64)}</div><p>טוען את מערכת המעקב…</p></div>`;
     const r = await Store.init();
+    if (r.needsFolder) return renderFolderGate(r);
     if (r.needsSetup) await Store.connect({ mode: 'local' }); // עובדים מקומית; גיטהאב אפשר לחבר אחר כך
     if (!Store.currentUser()) return renderAuth();
     renderShell();
+  }
+  /** קובץ HTML מקומי: בחירת התיקייה שבה נשמרים הנתונים (או אישור גישה מחדש בכל פתיחה) */
+  function renderFolderGate(r) {
+    const unsupported = r.needsFolder === 'unsupported';
+    const grant = r.needsFolder === 'grant';
+    app.innerHTML = `<div class="gate">
+      <section class="gate-art" aria-hidden="true">${fanSvg(340, true)}
+        <div class="gate-caption"><b>מעקב הזמנות רכש</b><span>הנתונים נשמרים רק בתיקייה במחשב שלך</span></div></section>
+      <section class="gate-form"><div class="card form-card">
+        <h1>${unsupported ? 'צריך לפתוח בדפדפן אחר' : grant ? 'המשך עבודה' : 'בחירת תיקיית הנתונים'}</h1>
+        <p class="muted">${unsupported
+          ? 'הקובץ הזה שומר את הנתונים ישירות לתיקייה במחשב, וזה עובד רק ב-<b>Microsoft Edge</b> או ב-<b>Google Chrome</b>. לחץ על הקובץ בקליק ימני ← "פתיחה באמצעות" ← Edge או Chrome.'
+          : grant
+            ? `כדי לשמור, הדפדפן מבקש אישור לגשת לתיקייה <b>${esc(r.folderName || '')}</b>. לחץ על הכפתור ואשר "עריכת קבצים".`
+            : 'בחר את התיקייה שבה נמצא הקובץ הזה (למשל תיקייה בשולחן העבודה). כל הנתונים יישמרו בה אוטומטית, בקובץ <bdi dir="ltr">procurement-data.json</bdi>. בחלון שייפתח בחר את התיקייה ולחץ "בחירת תיקייה", ואז אשר "עריכת קבצים".'}</p>
+        ${unsupported ? '' : `<button class="btn btn-primary" id="fldGo" type="button" style="width:100%;justify-content:center">${icon(grant ? 'check' : 'box', 18)}<span>${grant ? 'אישור והמשך' : 'בחירת תיקייה'}</span></button>
+        ${grant ? '<button class="btn btn-ghost" id="fldNew" type="button" style="width:100%;justify-content:center;margin-top:8px">בחירת תיקייה אחרת</button>' : ''}`}
+        <p class="form-msg" id="fldMsg"></p>
+      </div></section></div>`;
+    const go = async (pickNew) => {
+      const msg = $('#fldMsg');
+      try { msg.className = 'form-msg'; msg.textContent = 'טוען…'; await Store.chooseFolder(pickNew); if (!Store.currentUser()) renderAuth(); else renderShell(); }
+      catch (e) { if (e && e.name === 'AbortError') { msg.textContent = ''; return; } msg.className = 'form-msg err'; msg.textContent = e.message || 'לא הצלחתי לגשת לתיקייה. נסה שוב.'; }
+    };
+    const b1 = $('#fldGo'); if (b1) b1.onclick = () => go(!grant);
+    const b2 = $('#fldNew'); if (b2) b2.onclick = () => go(true);
   }
   function readConnectLink() {
     const m = /#connect=([^&]+)/.exec(location.hash);
@@ -560,7 +587,8 @@
       mgr && gh ? { label: 'שינוי קוד צוות…', icon: 'lock', action: () => teamCodeDialog(false) } : null,
       mgr && gh ? { label: 'קישור חיבור למכשיר נוסף', icon: 'link', action: shareLink } : null,
       Store.isServer ? { label: 'חיבור מכשירים נוספים ברשת', icon: 'link', action: serverLinkDialog } : null,
-      mgr && !Store.isServer ? { label: 'הגדרות סנכרון', icon: 'cloud', action: () => renderSetup() } : null,
+      Store.isFolder ? { label: `תיקיית הנתונים: ${Store.folderName} · החלפה…`, icon: 'box', action: async () => { try { await Store.chooseFolder(true); renderTabs(); renderMain(); UI.toast('הנתונים נשמרים עכשיו בתיקייה ' + Store.folderName, 'ok'); } catch (e) { if (e.name !== 'AbortError') UI.toast(e.message, 'error'); } } } : null,
+      mgr && !Store.isServer && !Store.isFolder ? { label: 'הגדרות סנכרון', icon: 'cloud', action: () => renderSetup() } : null,
       mgr ? { label: 'גיבוי נתונים (JSON)', icon: 'download', action: () => download(new Blob([Store.exportJson()], { type: 'application/json' }), `procurement-backup-${D.today()}.json`) } : null,
       mgr ? { label: 'שחזור מגיבוי…', icon: 'upload', action: () => pickFile('.json', async (f) => { Store.importJson(await f.text()); renderTabs(); renderMain(); UI.toast('הגיבוי מוזג לנתונים', 'ok'); }) } : null,
       { sep: true },
@@ -1927,7 +1955,7 @@
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (Store.cfg && (Store.cfg.mode === 'github' || Store.isServer) && (Store.status.status === 'saving')) { e.preventDefault(); e.returnValue = ''; }
+    if (Store.cfg && Store.cfg.mode !== 'local' && (Store.status.status === 'saving')) { e.preventDefault(); e.returnValue = ''; }
   });
   start();
 })();

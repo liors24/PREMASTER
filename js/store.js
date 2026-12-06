@@ -279,7 +279,42 @@
     return { sha: out.content.sha };
   }
   /* ---------- שרת מקומי: האתר והנתונים בתיקייה אחת במחשב, כל המכשירים ברשת מתחברים אליו ---------- */
-  const isRemote = () => !!(state.cfg && (state.cfg.mode === 'github' || state.cfg.mode === 'server'));
+  const isRemote = () => !!(state.cfg && ['github', 'server', 'folder'].includes(state.cfg.mode));
+
+  /* ---------- תיקייה במחשב: קובץ HTML מקומי ששומר את הנתונים בקובץ בתיקייה שנבחרה ---------- */
+  const FOLDER_FILE = 'procurement-data.json';
+  let dirHandle = null;
+  const folderSupported = () => typeof global.showDirectoryPicker === 'function';
+  async function folderFile(create) {
+    try { return await dirHandle.getFileHandle(FOLDER_FILE, { create: !!create }); }
+    catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
+  }
+  const fileRev = (f) => f.lastModified + ':' + f.size;
+  async function fldGet() {
+    const fh = await folderFile(false);
+    if (!fh) return { missing: true };
+    const f = await fh.getFile();
+    const rev = fileRev(f);
+    if (rev === state.sha) return { unchanged: true };
+    const text = await f.text();
+    return { sha: rev, etag: null, data: text ? JSON.parse(text) : null };
+  }
+  async function fldPut(json, rev) {
+    const existing = await folderFile(false);
+    if (existing && rev) { const cur = fileRev(await existing.getFile()); if (cur !== rev) return { conflict: true }; }
+    const fh = existing || await folderFile(true);
+    const w = await fh.createWritable();   // נכתב לקובץ זמני ומחליף בסגירה — אין קובץ חצי כתוב
+    await w.write(json); await w.close();
+    return { sha: fileRev(await fh.getFile()) };
+  }
+  async function folderPermission(ask) {
+    if (!dirHandle) return 'none';
+    if (!dirHandle.queryPermission) return 'granted';
+    const opts = { mode: 'readwrite' };
+    let p = await dirHandle.queryPermission(opts);
+    if (p !== 'granted' && ask) p = await dirHandle.requestPermission(opts);
+    return p;
+  }
   const API = 'api/db';
   async function srvGet() {
     const res = await fetch(API + '?_=' + now(), { headers: state.sha ? { 'If-None-Match': '"' + state.sha + '"' } : {}, cache: 'no-store' });
@@ -297,8 +332,8 @@
     const out = await res.json();
     return { sha: out.rev };
   }
-  const remoteGet = () => (state.cfg.mode === 'server' ? srvGet() : ghGet());
-  const remotePut = (json, sha) => (state.cfg.mode === 'server' ? srvPut(json, sha) : ghPut(json, sha));
+  const remoteGet = () => (state.cfg.mode === 'server' ? srvGet() : state.cfg.mode === 'folder' ? fldGet() : ghGet());
+  const remotePut = (json, sha) => (state.cfg.mode === 'server' ? srvPut(json, sha) : state.cfg.mode === 'folder' ? fldPut(json, sha) : ghPut(json, sha));
   /** האם הדף מוגש משרת מקומי של המערכת */
   async function detectServer() {
     if (!/^https?:$/.test(location.protocol) || /github\.io$/.test(location.hostname)) return false;
@@ -372,9 +407,9 @@
       db.users = live(db.users); db.projects = live(db.projects);
       for (const k of Object.keys(db.datasets)) { db.datasets[k].columns = live(db.datasets[k].columns); db.datasets[k].rows = live(db.datasets[k].rows); }
       db.gen = uid(); db.purgedAt = t;
-      if (state.cfg.mode === 'server') {
-        // בשרת המקומי אין היסטוריה — פשוט שומרים בלי הרשומות המחוקות
-        for (let a = 0; a < 4; a++) { const r = await srvPut(JSON.stringify(db), state.sha); if (!r.conflict) { state.sha = r.sha; break; } await pull(); }
+      if (state.cfg.mode === 'server' || state.cfg.mode === 'folder') {
+        // בשרת המקומי / בתיקייה אין היסטוריה — פשוט שומרים בלי הרשומות המחוקות
+        for (let a = 0; a < 4; a++) { const r = await remotePut(JSON.stringify(db), state.sha); if (!r.conflict) { state.sha = r.sha; break; } await pull(); }
         state.pushedVersion = state.version; state.lastSync = now(); await cacheLocal(true); emit('remote');
         return true;
       }
@@ -420,9 +455,10 @@
       await pull();
       if (state.version !== state.pushedVersion) { setStatus('saving', 'שומר…'); await push(); }
       state.lastSync = now();
-      setStatus('synced', 'מסונכרן');
+      setStatus('synced', state.cfg.mode === 'folder' ? 'נשמר בתיקייה' : 'מסונכרן');
     } catch (e) {
       console.error(e);
+      if (state.cfg.mode === 'folder') { setStatus('error', 'השמירה לתיקייה נכשלה: ' + (e.message || e.name) + ' — מנסה שוב'); schedule(5000); return; }
       if (state.cfg.mode === 'server' && (e instanceof TypeError)) setStatus('offline', 'אין חיבור למחשב השרת — השינויים יישמרו כשהחיבור יחזור');
       else if (!navigator.onLine || e instanceof TypeError) setStatus('offline', 'אין חיבור לאינטרנט — השינויים יישלחו כשהחיבור יחזור');
       else setStatus('error', e.message);
@@ -527,6 +563,15 @@
     async init() {
       state.cfg = loadCfg();
       state.db = await loadLocal();
+      if (location.protocol === 'file:' || /[?&]folder=1/.test(location.search)) {
+        // קובץ HTML שנפתח מהמחשב: הנתונים נשמרים בקובץ בתיקייה שהמשתמש בוחר
+        if (!state.cfg || state.cfg.mode !== 'folder') saveCfg({ mode: 'folder' });
+        if (!folderSupported()) return { needsFolder: 'unsupported' };
+        try { dirHandle = await IDB.get('dirHandle'); } catch { dirHandle = null; }
+        if (!dirHandle) return { needsFolder: 'pick' };
+        if ((await folderPermission(false)) !== 'granted') return { needsFolder: 'grant', folderName: dirHandle.name };
+        return this.openFolder();
+      }
       if (await detectServer()) {
         if (!state.cfg || state.cfg.mode !== 'server') { saveCfg({ mode: 'server' }); state.sha = null; }
       } else if (state.cfg && state.cfg.mode === 'server') { saveCfg({ mode: 'local' }); }
@@ -569,7 +614,7 @@
     startPolling() {
       clearInterval(state.poller);
       // בשרת מקומי בודקים עדכונים כל 3 שניות (ברשת הפנימית זה זול)
-      const every = state.cfg && state.cfg.mode === 'server' ? 3000 : 12000;
+      const every = state.cfg && (state.cfg.mode === 'server' || state.cfg.mode === 'folder') ? 3000 : 12000;
       state.poller = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, every);
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
       window.addEventListener('online', () => syncNow());
@@ -583,7 +628,7 @@
       state.version++;
       cacheLocal();
       emit('change');
-      if (isRemote()) { setStatus('saving', 'ממתין לשמירה…'); schedule(state.cfg.mode === 'server' ? 500 : 1200); }
+      if (isRemote()) { setStatus('saving', 'ממתין לשמירה…'); schedule(state.cfg.mode === 'github' ? 1200 : 500); }
     },
 
     /* ---------- סט נתונים ---------- */
@@ -632,6 +677,28 @@
     /* ---------- כניסה מכל מכשיר ---------- */
     siteRepo,
     fetchAccess,
+    get isFolder() { return !!(state.cfg && state.cfg.mode === 'folder'); },
+    get folderName() { return dirHandle ? dirHandle.name : ''; },
+    /** בחירת תיקייה (פעם ראשונה / החלפה) או אישור גישה מחדש — חייב לבוא מלחיצה של המשתמש */
+    async chooseFolder(pickNew) {
+      if (pickNew || !dirHandle) {
+        dirHandle = await global.showDirectoryPicker({ id: 'pt-data', mode: 'readwrite', startIn: 'desktop' });
+        await IDB.set('dirHandle', dirHandle);
+        state.sha = null;
+      }
+      if ((await folderPermission(true)) !== 'granted') throw new Error('לא ניתנה הרשאה לשמור בתיקייה.');
+      return this.openFolder();
+    },
+    async openFolder() {
+      setStatus('saving', 'טוען מהתיקייה…');
+      // קובץ נתונים קיים בתיקייה הוא המקור; אם אין — יוצרים אותו מהנתונים שבמכשיר
+      await pull();
+      if (!state.sha) { state.version++; await push(); }
+      setStatus('synced', 'נשמר בתיקייה');
+      this.startPolling();
+      emit('remote');
+      return { needsSetup: false };
+    },
     get isServer() { return !!(state.cfg && state.cfg.mode === 'server'); },
     async serverInfo() { try { const r = await fetch('api/info', { cache: 'no-store' }); return r.ok ? r.json() : null; } catch { return null; } },
     get remoteReady() { return !!(state.cfg && state.cfg.mode === 'github'); },
