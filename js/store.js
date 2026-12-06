@@ -278,6 +278,38 @@
     const out = await res.json();
     return { sha: out.content.sha };
   }
+  /* ---------- שרת מקומי: האתר והנתונים בתיקייה אחת במחשב, כל המכשירים ברשת מתחברים אליו ---------- */
+  const isRemote = () => !!(state.cfg && (state.cfg.mode === 'github' || state.cfg.mode === 'server'));
+  const API = 'api/db';
+  async function srvGet() {
+    const res = await fetch(API + '?_=' + now(), { headers: state.sha ? { 'If-None-Match': '"' + state.sha + '"' } : {}, cache: 'no-store' });
+    if (res.status === 304) return { unchanged: true };
+    if (res.status === 404) return { missing: true };
+    if (!res.ok) throw new Error('שגיאה בשרת המקומי (' + res.status + ')');
+    const rev = (res.headers.get('ETag') || '').replace(/"/g, '');
+    const text = await res.text();
+    return { sha: rev, etag: null, data: text ? JSON.parse(text) : null };
+  }
+  async function srvPut(json, rev) {
+    const res = await fetch(API, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (rev || '') + '"' }, body: json });
+    if (res.status === 409 || res.status === 412) return { conflict: true };
+    if (!res.ok) throw new Error('שמירה בשרת המקומי נכשלה (' + res.status + ')');
+    const out = await res.json();
+    return { sha: out.rev };
+  }
+  const remoteGet = () => (state.cfg.mode === 'server' ? srvGet() : ghGet());
+  const remotePut = (json, sha) => (state.cfg.mode === 'server' ? srvPut(json, sha) : ghPut(json, sha));
+  /** האם הדף מוגש משרת מקומי של המערכת */
+  async function detectServer() {
+    if (!/^https?:$/.test(location.protocol) || /github\.io$/.test(location.hostname)) return false;
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2500);
+      const r = await fetch('api/ping?_=' + now(), { cache: 'no-store', signal: ctl.signal }); clearTimeout(t);
+      if (!r.ok) return false;
+      const j = await r.json(); return j && j.app === 'procurement-tracker';
+    } catch { return false; }
+  }
+
   async function ghError(res) {
     let msg = '';
     try { msg = (await res.json()).message; } catch { }
@@ -292,8 +324,8 @@
   }
 
   async function pull() {
-    if (!state.cfg || state.cfg.mode !== 'github') return false;
-    const r = await ghGet();
+    if (!isRemote()) return false;
+    const r = await remoteGet();
     if (r.unchanged) return false;
     if (r.missing) { state.sha = null; return false; }
     state.etag = r.etag; state.sha = r.sha;
@@ -330,7 +362,7 @@
   }
   let purging = false;
   async function purgeHistory() {
-    if (!state.cfg || state.cfg.mode !== 'github' || purging) return false;
+    if (!isRemote() || purging) return false;
     purging = true;
     try {
       await pull();
@@ -340,6 +372,12 @@
       db.users = live(db.users); db.projects = live(db.projects);
       for (const k of Object.keys(db.datasets)) { db.datasets[k].columns = live(db.datasets[k].columns); db.datasets[k].rows = live(db.datasets[k].rows); }
       db.gen = uid(); db.purgedAt = t;
+      if (state.cfg.mode === 'server') {
+        // בשרת המקומי אין היסטוריה — פשוט שומרים בלי הרשומות המחוקות
+        for (let a = 0; a < 4; a++) { const r = await srvPut(JSON.stringify(db), state.sha); if (!r.conflict) { state.sha = r.sha; break; } await pull(); }
+        state.pushedVersion = state.version; state.lastSync = now(); await cacheLocal(true); emit('remote');
+        return true;
+      }
       const c = state.cfg;
       const json = JSON.stringify(db);
       const zipped = canGzip && /\.gz$/i.test(c.path);
@@ -358,12 +396,12 @@
   function schedulePurge() { clearTimeout(purgeTimer); purgeTimer = setTimeout(() => { purgeHistory().catch((e) => console.warn('purge', e)); }, 15000); }
 
   async function push() {
-    if (!state.cfg || state.cfg.mode !== 'github') return;
+    if (!isRemote()) return;
     for (let attempt = 0; attempt < 4; attempt++) {
       const v = state.version;
       scrubDb(state.db);
       const json = JSON.stringify(state.db);
-      const r = await ghPut(json, state.sha);
+      const r = await remotePut(json, state.sha);
       if (r.conflict) { state.etag = null; await pull(); await new Promise((ok) => setTimeout(ok, 400 * (attempt + 1))); continue; }
       state.sha = r.sha; state.etag = null; state.pushedVersion = v; state.lastSync = now();
       if (hasTombstones(state.db)) schedulePurge();
@@ -385,7 +423,8 @@
       setStatus('synced', 'מסונכרן');
     } catch (e) {
       console.error(e);
-      if (!navigator.onLine || e instanceof TypeError) setStatus('offline', 'אין חיבור לאינטרנט — השינויים יישלחו כשהחיבור יחזור');
+      if (state.cfg.mode === 'server' && (e instanceof TypeError)) setStatus('offline', 'אין חיבור למחשב השרת — השינויים יישמרו כשהחיבור יחזור');
+      else if (!navigator.onLine || e instanceof TypeError) setStatus('offline', 'אין חיבור לאינטרנט — השינויים יישלחו כשהחיבור יחזור');
       else setStatus('error', e.message);
       schedule(8000);
     } finally { state.busy = false; }
@@ -431,6 +470,7 @@
   let accessCache = null;
   /** קריאת access.json בלי טוקן (המאגר ציבורי) */
   async function fetchAccess(force) {
+    if (state.cfg && state.cfg.mode === 'server') return null;
     if (accessCache && !force) return accessCache;
     const sr = siteRepo();
     let acc = null, definitive = false;
@@ -487,8 +527,11 @@
     async init() {
       state.cfg = loadCfg();
       state.db = await loadLocal();
+      if (await detectServer()) {
+        if (!state.cfg || state.cfg.mode !== 'server') { saveCfg({ mode: 'server' }); state.sha = null; }
+      } else if (state.cfg && state.cfg.mode === 'server') { saveCfg({ mode: 'local' }); }
       if (!state.cfg) return { needsSetup: true };
-      if (state.cfg.mode === 'github') {
+      if (isRemote()) {
         setStatus('saving', 'טוען…');
         try {
           await pull();
@@ -525,7 +568,9 @@
 
     startPolling() {
       clearInterval(state.poller);
-      state.poller = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 12000);
+      // בשרת מקומי בודקים עדכונים כל 3 שניות (ברשת הפנימית זה זול)
+      const every = state.cfg && state.cfg.mode === 'server' ? 3000 : 12000;
+      state.poller = setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, every);
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
       window.addEventListener('online', () => syncNow());
     },
@@ -538,7 +583,7 @@
       state.version++;
       cacheLocal();
       emit('change');
-      if (state.cfg && state.cfg.mode === 'github') { setStatus('saving', 'ממתין לשמירה…'); schedule(1200); }
+      if (isRemote()) { setStatus('saving', 'ממתין לשמירה…'); schedule(state.cfg.mode === 'server' ? 500 : 1200); }
     },
 
     /* ---------- סט נתונים ---------- */
@@ -587,6 +632,8 @@
     /* ---------- כניסה מכל מכשיר ---------- */
     siteRepo,
     fetchAccess,
+    get isServer() { return !!(state.cfg && state.cfg.mode === 'server'); },
+    async serverInfo() { try { const r = await fetch('api/info', { cache: 'no-store' }); return r.ok ? r.json() : null; } catch { return null; } },
     get remoteReady() { return !!(state.cfg && state.cfg.mode === 'github'); },
     /** מאפשר למשתמש להיכנס מכל מכשיר עם שם + סיסמה */
     async enableRemoteLogin(user, password) {

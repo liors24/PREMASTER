@@ -277,8 +277,9 @@
     // האם קיימת מערכת משותפת בענן? (ואז במכשיר הזה נכנסים איתה)
     let remote = null;
     const showCloud = (acc) => {
-      remote = Store.cfg.mode === 'github' ? null : acc;
+      remote = Store.cfg.mode === 'github' || Store.isServer ? null : acc;
       const note = $('[data-cloud]', f);
+      if (Store.isServer) { note.hidden = false; $('span', note).textContent = 'מחובר לנתונים המשותפים בתיקייה במחשב השרת. משתמשים ונתונים זהים בכל המכשירים ברשת.'; return; }
       if (Store.cfg.mode === 'github') { note.hidden = false; $('span', note).textContent = 'מחובר לנתונים המשותפים. משתמשים ונתונים זהים בכל המכשירים.'; return; }
       if (!acc) return;
       // מכשיר חדש במערכת שכבר קיימת בענן: ברירת המחדל היא כניסה, לא הרשמה
@@ -558,7 +559,8 @@
       mgr ? { label: 'הרשאות עריכה לפי תפקיד…', icon: 'lock', action: permsDialog } : null,
       mgr && gh ? { label: 'שינוי קוד צוות…', icon: 'lock', action: () => teamCodeDialog(false) } : null,
       mgr && gh ? { label: 'קישור חיבור למכשיר נוסף', icon: 'link', action: shareLink } : null,
-      mgr ? { label: 'הגדרות סנכרון', icon: 'cloud', action: () => renderSetup() } : null,
+      Store.isServer ? { label: 'חיבור מכשירים נוספים ברשת', icon: 'link', action: serverLinkDialog } : null,
+      mgr && !Store.isServer ? { label: 'הגדרות סנכרון', icon: 'cloud', action: () => renderSetup() } : null,
       mgr ? { label: 'גיבוי נתונים (JSON)', icon: 'download', action: () => download(new Blob([Store.exportJson()], { type: 'application/json' }), `procurement-backup-${D.today()}.json`) } : null,
       mgr ? { label: 'שחזור מגיבוי…', icon: 'upload', action: () => pickFile('.json', async (f) => { Store.importJson(await f.text()); renderTabs(); renderMain(); UI.toast('הגיבוי מוזג לנתונים', 'ok'); }) } : null,
       { sep: true },
@@ -635,6 +637,17 @@
           UI.toast(n.on ? `התזכורת נקבעה: ${n.days.map((d) => DAYS[d]).join(', ')} בין ${n.from} ל-${n.to}` : 'התזכורת היומית כבויה', 'ok', 5000);
         } },
       ],
+    });
+  }
+  async function serverLinkDialog() {
+    const info = await Store.serverInfo();
+    const urls = info && info.urls && info.urls.length ? info.urls : [location.origin + location.pathname];
+    UI.modal({
+      title: 'חיבור מכשירים נוספים',
+      body: `<p class="muted">כל מכשיר שמחובר לאותה רשת (וויפי) יכול להיכנס דרך אחת הכתובות האלה בדפדפן. כל הנתונים נשמרים רק בתיקייה במחשב השרת${info && info.folder ? `:<br><bdi dir="ltr">${esc(info.folder)}</bdi>` : ''}.</p>
+        ${urls.map((u) => `<label class="field"><input type="text" readonly value="${esc(u)}" dir="ltr" onclick="this.select()"></label>`).join('')}
+        <p class="muted sm-note">המחשב שבו רץ השרת צריך להישאר דלוק, וחלון השרת פתוח.</p>`,
+      actions: [{ label: 'סגירה', primary: true }],
     });
   }
   function shareLink() {
@@ -1914,7 +1927,7 @@
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (Store.cfg && Store.cfg.mode === 'github' && (Store.status.status === 'saving')) { e.preventDefault(); e.returnValue = ''; }
+    if (Store.cfg && (Store.cfg.mode === 'github' || Store.isServer) && (Store.status.status === 'saving')) { e.preventDefault(); e.returnValue = ''; }
   });
   start();
 })();
