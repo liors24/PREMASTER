@@ -282,30 +282,111 @@
   const isRemote = () => !!(state.cfg && ['github', 'server', 'folder'].includes(state.cfg.mode));
 
   /* ---------- תיקייה במחשב: קובץ HTML מקומי ששומר את הנתונים בקובץ בתיקייה שנבחרה ---------- */
-  const FOLDER_FILE = 'procurement-data.json';
+  /*
+   * תיקייה משותפת (OneDrive / SharePoint / Teams מסונכרנת): כל מכשיר כותב רק לקובץ משלו
+   * (pt-data/devices/<מכשיר>.json) וקורא את הקבצים של כולם וממזג. כך אין אף פעם שני כותבים
+   * לאותו קובץ — OneDrive לא יוצר "עותקי התנגשות", וכולם עובדים במקביל גם כשמחשב המנהל כבוי.
+   */
+  const LEGACY_FILE = 'procurement-data.json';
+  const ROOT_DIR = 'pt-data';
+  const HISTORY_KEEP_DAYS = 30, SNAPSHOT_EVERY = 60 * 60 * 1000;
   let dirHandle = null;
+  const deviceId = (() => { let d = localStorage.getItem('pt.device'); if (!d) { d = uid(); localStorage.setItem('pt.device', d); } return d; })();
   const folderSupported = () => typeof global.showDirectoryPicker === 'function';
-  async function folderFile(create) {
-    try { return await dirHandle.getFileHandle(FOLDER_FILE, { create: !!create }); }
-    catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
+  async function subDir(...names) {
+    let d = dirHandle;
+    for (const n of names) d = await d.getDirectoryHandle(n, { create: true });
+    return d;
   }
-  const fileRev = (f) => f.lastModified + ':' + f.size;
+  async function listJson(dir) {
+    const out = [];
+    for await (const [name, h] of dir.entries()) if (h.kind === 'file' && /\.json$/i.test(name)) out.push([name, h]);
+    return out;
+  }
+  const fileCache = new Map(); // name -> {rev, data}
   async function fldGet() {
-    const fh = await folderFile(false);
-    if (!fh) return { missing: true };
-    const f = await fh.getFile();
-    const rev = fileRev(f);
-    if (rev === state.sha) return { unchanged: true };
-    const text = await f.text();
-    return { sha: rev, etag: null, data: text ? JSON.parse(text) : null };
+    const dev = await subDir(ROOT_DIR, 'devices');
+    const entries = await listJson(dev);
+    const metas = [];
+    for (const [name, h] of entries) { try { const f = await h.getFile(); metas.push({ name, f, rev: f.lastModified + ':' + f.size }); } catch { /* בסנכרון כרגע */ } }
+    // קובץ ישן (גרסה עם קובץ אחד) — נקרא פעם אחת ומוזג
+    let legacy = null;
+    try { const lh = await dirHandle.getFileHandle(LEGACY_FILE); const f = await lh.getFile(); legacy = { name: '#legacy', f, rev: f.lastModified + ':' + f.size }; metas.push(legacy); } catch { /* אין */ }
+    if (!metas.length) return { missing: true };
+    const sig = metas.map((m) => m.name + '=' + m.rev).sort().join('|');
+    if (sig === state.sha) return { unchanged: true };
+    let merged = null;
+    for (const m of metas) {
+      let c = fileCache.get(m.name);
+      if (!c || c.rev !== m.rev) {
+        try { c = { rev: m.rev, data: normalizeDb(JSON.parse(await m.f.text())) }; fileCache.set(m.name, c); }
+        catch { if (!c) continue; } // קובץ שעדיין מסתנכרן — משתמשים בגרסה הקודמת שלו
+      }
+      merged = merged ? mergeDb(merged, c.data) : c.data;
+    }
+    if (!merged) return { unchanged: true };
+    return { sha: sig, etag: null, data: JSON.parse(JSON.stringify(merged)) };
   }
-  async function fldPut(json, rev) {
-    const existing = await folderFile(false);
-    if (existing && rev) { const cur = fileRev(await existing.getFile()); if (cur !== rev) return { conflict: true }; }
-    const fh = existing || await folderFile(true);
+  async function fldPut(json) {
+    const dev = await subDir(ROOT_DIR, 'devices');
+    const fh = await dev.getFileHandle(deviceId + '.json', { create: true });
     const w = await fh.createWritable();   // נכתב לקובץ זמני ומחליף בסגירה — אין קובץ חצי כתוב
     await w.write(json); await w.close();
-    return { sha: fileRev(await fh.getFile()) };
+    state.sha = null; // הקבצים השתנו — הקריאה הבאה תחשב מחדש
+    maybeSnapshot(json).catch((e) => console.warn('snapshot', e));
+    return { sha: null };
+  }
+  /* ---------- היסטוריה: נקודת שחזור אוטומטית כל שעה (אם היו שינויים), נשמרת 30 יום ---------- */
+  const stampName = (t, who) => new Date(t).toISOString().slice(0, 19).replace(/:/g, '-') + '__' + String(who || '').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30) + '__' + deviceId.slice(0, 6) + '.json';
+  const parseStamp = (name) => { const m = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)(?:-(\d\d))?__(.*)__[^_]+\.json$/.exec(name); return m ? { at: Date.parse(`${m[1]}:${m[2]}:${m[3] || '00'}Z`), by: m[4].replace(/_/g, ' ') } : null; };
+  let lastSnapCheck = 0;
+  async function maybeSnapshot(json, force) {
+    if (!force && now() - lastSnapCheck < 5 * 60 * 1000) return false;
+    lastSnapCheck = now();
+    const hist = await subDir(ROOT_DIR, 'history');
+    const files = await listJson(hist);
+    let newest = 0;
+    for (const [name, h] of files) {
+      const st = parseStamp(name); if (!st) continue;
+      newest = Math.max(newest, st.at);
+      if (now() - st.at > HISTORY_KEEP_DAYS * 864e5) { try { await hist.removeEntry(name); } catch { /* ignore */ } }
+    }
+    if (!force && now() - newest < SNAPSHOT_EVERY) return false;
+    const u = global.Store && global.Store.currentUser();
+    const fh = await hist.getFileHandle(stampName(now(), u ? u.id : 'auto'), { create: true });
+    const w = await fh.createWritable(); await w.write(json || JSON.stringify(state.db)); await w.close();
+    return true;
+  }
+  async function listHistory() {
+    const hist = await subDir(ROOT_DIR, 'history');
+    const out = [];
+    for (const [name, h] of await listJson(hist)) { const st = parseStamp(name); if (!st) continue; let size = 0; try { size = (await h.getFile()).size; } catch { /* */ } const usr = state.db.users.find((x) => x.id === st.by.replace(/ /g, '_')); out.push({ name, at: st.at, by: usr ? usr.first + ' ' + usr.last : '', size }); }
+    return out.sort((a, b) => b.at - a.at);
+  }
+  async function readSnapshot(name) {
+    const hist = await subDir(ROOT_DIR, 'history');
+    const f = await (await hist.getFileHandle(name)).getFile();
+    return normalizeDb(JSON.parse(await f.text()));
+  }
+  /** שחזור: המצב הנוכחי הופך לזהה לנקודת השחזור (משתמשים והרשאות נשארים כמו עכשיו) */
+  function restoreFrom(snap) {
+    const t = now(); const u = global.Store && global.Store.currentUser(); const by = u ? u.id : '';
+    const apply = (cur, old) => {
+      const keep = new Map((old || []).filter((r) => !r.deleted).map((r) => [r.id, r]));
+      const out = [];
+      for (const r of cur) if (!keep.has(r.id) && !r.deleted) out.push({ id: r.id, deleted: true, updatedAt: t, by });
+      for (const r of keep.values()) out.push(Object.assign(JSON.parse(JSON.stringify(r)), { updatedAt: t, by }));
+      for (const r of cur) if (r.deleted && !keep.has(r.id)) out.push(r);
+      return out;
+    };
+    const db = state.db;
+    db.projects = apply(db.projects, snap.projects);
+    for (const k of new Set([...Object.keys(db.datasets), ...Object.keys(snap.datasets || {})])) {
+      const C = db.datasets[k] || { columns: [], rows: [] }, S = (snap.datasets || {})[k] || { columns: [], rows: [] };
+      db.datasets[k] = { columns: apply(C.columns, S.columns), rows: apply(C.rows, S.rows) };
+    }
+    const perms = db.settings.perms;
+    db.settings = Object.assign({}, snap.settings, { perms, updatedAt: t });
   }
   async function folderPermission(ask) {
     if (!dirHandle) return 'none';
@@ -407,8 +488,8 @@
       db.users = live(db.users); db.projects = live(db.projects);
       for (const k of Object.keys(db.datasets)) { db.datasets[k].columns = live(db.datasets[k].columns); db.datasets[k].rows = live(db.datasets[k].rows); }
       db.gen = uid(); db.purgedAt = t;
-      if (state.cfg.mode === 'server' || state.cfg.mode === 'folder') {
-        // בשרת המקומי / בתיקייה אין היסטוריה — פשוט שומרים בלי הרשומות המחוקות
+      if (state.cfg.mode === 'server') {
+        // בשרת המקומי אין היסטוריה — פשוט שומרים בלי הרשומות המחוקות
         for (let a = 0; a < 4; a++) { const r = await remotePut(JSON.stringify(db), state.sha); if (!r.conflict) { state.sha = r.sha; break; } await pull(); }
         state.pushedVersion = state.version; state.lastSync = now(); await cacheLocal(true); emit('remote');
         return true;
@@ -439,7 +520,7 @@
       const r = await remotePut(json, state.sha);
       if (r.conflict) { state.etag = null; await pull(); await new Promise((ok) => setTimeout(ok, 400 * (attempt + 1))); continue; }
       state.sha = r.sha; state.etag = null; state.pushedVersion = v; state.lastSync = now();
-      if (hasTombstones(state.db)) schedulePurge();
+      if (state.cfg.mode !== 'folder' && hasTombstones(state.db)) schedulePurge();
       return;
     }
     throw new Error('לא הצלחתי לשמור בגלל עדכונים מקבילים. מנסה שוב בעוד רגע.');
@@ -698,6 +779,15 @@
       this.startPolling();
       emit('remote');
       return { needsSetup: false };
+    },
+    listHistory, readSnapshot,
+    async snapshotNow() { await maybeSnapshot(JSON.stringify(state.db), true); },
+    async restoreSnapshot(name) {
+      await pull().catch(() => {});
+      await maybeSnapshot(JSON.stringify(state.db), true); // נקודת שחזור למצב שלפני השחזור
+      const snap = await readSnapshot(name);
+      restoreFrom(snap);
+      state.version++; cacheLocal(); await push(); emit('remote');
     },
     get isServer() { return !!(state.cfg && state.cfg.mode === 'server'); },
     async serverInfo() { try { const r = await fetch('api/info', { cache: 'no-store' }); return r.ok ? r.json() : null; } catch { return null; } },

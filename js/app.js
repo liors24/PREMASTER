@@ -185,7 +185,7 @@
           ? 'הקובץ הזה שומר את הנתונים ישירות לתיקייה במחשב, וזה עובד רק ב-<b>Microsoft Edge</b> או ב-<b>Google Chrome</b>. לחץ על הקובץ בקליק ימני ← "פתיחה באמצעות" ← Edge או Chrome.'
           : grant
             ? `כדי לשמור, הדפדפן מבקש אישור לגשת לתיקייה <b>${esc(r.folderName || '')}</b>. לחץ על הכפתור ואשר "עריכת קבצים".`
-            : 'בחר את התיקייה שבה נמצא הקובץ הזה (למשל תיקייה בשולחן העבודה). כל הנתונים יישמרו בה אוטומטית, בקובץ <bdi dir="ltr">procurement-data.json</bdi>. בחלון שייפתח בחר את התיקייה ולחץ "בחירת תיקייה", ואז אשר "עריכת קבצים".'}</p>
+            : 'בחר את התיקייה שבה נמצא הקובץ הזה — למשל התיקייה המשותפת של העבודה ב-OneDrive / SharePoint. כל הנתונים נשמרים בה אוטומטית (בתיקייה <bdi dir="ltr">pt-data</bdi>), וכל מי שעובד מאותה תיקייה רואה את השינויים של כולם. בחלון שייפתח בחר את התיקייה ולחץ "בחירת תיקייה", ואז אשר "עריכת קבצים".'}</p>
         ${unsupported ? '' : `<button class="btn btn-primary" id="fldGo" type="button" style="width:100%;justify-content:center">${icon(grant ? 'check' : 'box', 18)}<span>${grant ? 'אישור והמשך' : 'בחירת תיקייה'}</span></button>
         ${grant ? '<button class="btn btn-ghost" id="fldNew" type="button" style="width:100%;justify-content:center;margin-top:8px">בחירת תיקייה אחרת</button>' : ''}`}
         <p class="form-msg" id="fldMsg"></p>
@@ -587,7 +587,9 @@
       mgr && gh ? { label: 'שינוי קוד צוות…', icon: 'lock', action: () => teamCodeDialog(false) } : null,
       mgr && gh ? { label: 'קישור חיבור למכשיר נוסף', icon: 'link', action: shareLink } : null,
       Store.isServer ? { label: 'חיבור מכשירים נוספים ברשת', icon: 'link', action: serverLinkDialog } : null,
-      Store.isFolder ? { label: `תיקיית הנתונים: ${Store.folderName} · החלפה…`, icon: 'box', action: async () => { try { await Store.chooseFolder(true); renderTabs(); renderMain(); UI.toast('הנתונים נשמרים עכשיו בתיקייה ' + Store.folderName, 'ok'); } catch (e) { if (e.name !== 'AbortError') UI.toast(e.message, 'error'); } } } : null,
+      Store.isFolder ? { label: 'הזמנת עובדים לעבוד בקובץ', icon: 'link', action: inviteDialog } : null,
+      Store.isFolder && mgr ? { label: 'היסטוריה ושחזור', icon: 'undo', action: historyDialog } : null,
+      Store.isFolder && mgr ? { label: `תיקיית הנתונים: ${Store.folderName} · החלפה…`, icon: 'box', action: async () => { try { await Store.chooseFolder(true); renderTabs(); renderMain(); UI.toast('הנתונים נשמרים עכשיו בתיקייה ' + Store.folderName, 'ok'); } catch (e) { if (e.name !== 'AbortError') UI.toast(e.message, 'error'); } } } : null,
       mgr && !Store.isServer && !Store.isFolder ? { label: 'הגדרות סנכרון', icon: 'cloud', action: () => renderSetup() } : null,
       mgr ? { label: 'גיבוי נתונים (JSON)', icon: 'download', action: () => download(new Blob([Store.exportJson()], { type: 'application/json' }), `procurement-backup-${D.today()}.json`) } : null,
       mgr ? { label: 'שחזור מגיבוי…', icon: 'upload', action: () => pickFile('.json', async (f) => { Store.importJson(await f.text()); renderTabs(); renderMain(); UI.toast('הגיבוי מוזג לנתונים', 'ok'); }) } : null,
@@ -666,6 +668,64 @@
         } },
       ],
     });
+  }
+  /* ---------- קובץ משותף ב-OneDrive / SharePoint: הזמנת עובדים ---------- */
+  function inviteText(link) {
+    return `היי, אנחנו עובדים על מעקב הזמנות הרכש בקובץ משותף.
+1. פתח את הקישור לתיקייה ב-SharePoint/OneDrive: ${link || '(הקישור לתיקייה)'}
+2. לחץ "הוספת קיצור דרך אל 'הקבצים שלי'" (Add shortcut to My files) או "סינכרון" (Sync) — התיקייה תופיע במחשב בסייר הקבצים, תחת OneDrive.
+3. פתח מהתיקייה במחשב את הקובץ "מעקב-הזמנות-רכש.html" בדפדפן Edge או Chrome (קליק ימני > פתיחה באמצעות).
+4. לחץ "בחירת תיקייה", בחר את אותה תיקייה ואשר "עריכת קבצים".
+5. הירשם עם שם פרטי, שם משפחה וסיסמה — ומתחילים לעבוד. כל השינויים נשמרים ומתעדכנים אצל כולם אוטומטית.`;
+  }
+  function inviteDialog() {
+    const mgr = D.can('admin');
+    const link = Store.db.settings.shareLink || '';
+    const body = document.createElement('div');
+    body.innerHTML = `
+      <p class="muted">כל עובד נכנס דרך התיקייה המשותפת, נרשם עם שם וסיסמה, ועובד במקביל לכולם. ההרשאות שלו לפי התפקיד שנבחר בהרשמה. הנתונים נשארים בתיקייה של העבודה בלבד, וזמינים גם כשהמחשב שלך כבוי.</p>
+      <label class="field"><span>קישור לתיקייה ב-SharePoint / OneDrive</span><input type="url" dir="ltr" data-link value="${esc(link)}" ${mgr ? '' : 'readonly'} placeholder="https://…sharepoint.com/…"></label>
+      ${mgr ? '<p class="muted sm-note">ב-OneDrive/SharePoint: קליק ימני על התיקייה > שיתוף > העתקת קישור, והדבקה כאן. רק מי שקיבל הרשאה לתיקייה יוכל להיכנס.</p>' : ''}
+      <label class="field"><span>הודעה מוכנה לשליחה (מייל / Teams / וואטסאפ)</span><textarea data-msg rows="8" readonly style="width:100%;min-height:190px;resize:vertical;font:inherit;font-size:13.5px;line-height:1.6;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface)"></textarea></label>`;
+    const inp = body.querySelector('[data-link]'), msg = body.querySelector('[data-msg]');
+    const draw = () => { msg.value = inviteText(inp.value.trim()); };
+    inp.oninput = draw; draw();
+    UI.modal({ title: 'הזמנת עובדים לעבוד בקובץ', body, actions: [
+      { label: 'העתקת ההודעה', icon: 'copy', action: async () => { try { await navigator.clipboard.writeText(msg.value); } catch { msg.select(); document.execCommand('copy'); } UI.toast('ההודעה הועתקה — אפשר להדביק במייל או ב-Teams', 'ok'); return false; } },
+      { label: mgr ? 'שמירה וסגירה' : 'סגירה', primary: true, action: () => { if (mgr && inp.value.trim() !== link) { Store.db.settings.shareLink = inp.value.trim(); Store.db.settings.updatedAt = Store.now(); Store.commit(); } } },
+    ] });
+  }
+  /* ---------- היסטוריה ושחזור (מנהל) ---------- */
+  async function historyDialog() {
+    const body = document.createElement('div');
+    body.innerHTML = '<p class="muted">טוען…</p>';
+    const m = UI.modal({ title: 'היסטוריה ושחזור', body, actions: [
+      { label: 'יצירת נקודת שחזור עכשיו', icon: 'plus', action: async () => { await Store.snapshotNow(); UI.toast('נשמרה נקודת שחזור', 'ok'); draw(); return false; } },
+      { label: 'סגירה', primary: true },
+    ] });
+    const fmt = (t) => new Date(t).toLocaleString('he-IL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    async function draw() {
+      let list = [];
+      try { list = await Store.listHistory(); } catch (e) { body.innerHTML = `<p class="form-msg err">${esc(e.message)}</p>`; return; }
+      body.innerHTML = `<p class="muted">נקודת שחזור נשמרת אוטומטית כל שעה שבה היו שינויים, ונשמרת 30 יום בתיקייה <bdi dir="ltr">pt-data/history</bdi>. שחזור מחזיר את כל הטבלאות, הלשוניות וההגדרות למצב של אותה נקודה (המשתמשים וההרשאות לא משתנים), ולפני השחזור נשמרת נקודה של המצב הנוכחי — כך שאפשר תמיד לחזור.</p>
+        ${list.length ? `<div class="hist-list">${list.map((h) => `<div class="hist-row"><div><b>${esc(fmt(h.at))}</b><span class="muted">${esc(h.by || 'שמירה אוטומטית')} · ${h.size > 1048576 ? (h.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(h.size / 1024)) + 'KB'}</span><em data-info="${esc(h.name)}"></em></div>
+          <div class="hist-act"><button class="btn btn-ghost" data-peek="${esc(h.name)}">פרטים</button><button class="btn btn-ghost" data-restore="${esc(h.name)}">${icon('undo', 15)}<span>שחזור</span></button></div></div>`).join('')}</div>` : '<p class="muted">עדיין אין נקודות שחזור. הראשונה תיווצר אוטומטית אחרי השינוי הבא, או בכפתור למטה.</p>'}`;
+      body.querySelectorAll('[data-peek]').forEach((b) => (b.onclick = async () => {
+        const snap = await Store.readSnapshot(b.dataset.peek);
+        const live = (l) => (l || []).filter((r) => !r.deleted).length;
+        const info = body.querySelector(`[data-info="${CSS.escape(b.dataset.peek)}"]`);
+        info.textContent = `הזמנות: ${live(snap.datasets.orders && snap.datasets.orders.rows)} · BOM: ${live(snap.datasets.bom && snap.datasets.bom.rows)} · לשוניות: ${live(snap.projects)}`;
+      }));
+      body.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = async () => {
+        const h = list.find((x) => x.name === b.dataset.restore);
+        if (!(await UI.confirm('שחזור לנקודה קודמת', `כל הנתונים יחזרו למצב של ${fmt(h.at)}. המצב הנוכחי יישמר קודם כנקודת שחזור, כך שאפשר לבטל.`, 'שחזור', true))) return;
+        const pr = UI.busy ? UI.busy('משחזר…') : null;
+        try { await Store.restoreSnapshot(h.name); UI.toast('הנתונים שוחזרו', 'ok'); m && m.close && m.close(); renderTabs(); go('main'); }
+        catch (e) { UI.toast('השחזור נכשל: ' + e.message, 'error'); }
+        finally { pr && pr(); }
+      }));
+    }
+    draw();
   }
   async function serverLinkDialog() {
     const info = await Store.serverInfo();
