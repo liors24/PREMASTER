@@ -11,7 +11,7 @@
     { key: 'orderDate', label: 'תאריך הזמנה', re: /תאריך\s*(ה)?הזמנה|order\s*date|po\s*date/i },
     { key: 'qtySupplied', label: 'כמות שסופקה', re: /(כמות.*(סופק|התקבל|נקלט|אספק))|((סופק|התקבל).*כמות)|received|delivered\s*qty|qty\s*rec/i },
     { key: 'qty', label: 'כמות', re: /כמות|qty|quantity/i },
-    { key: 'part', label: 'מק"ט', re: /מק["'״]?ט|מקט|part|p\/n|\bpn\b|catalog|קטלוג/i },
+    { key: 'part', label: 'מק"ט', re: /מק["'״]?ט|מקט|part|p\/n|\bpn\b|catalog|קטלוג|item\s*(code|no|num|number|#)|קוד\s*פריט|מספר\s*פריט/i },
     { key: 'line', label: 'שורת הזמנה', re: /^\s*(שורה|שורת\s*הזמנה|מס['׳]?\s*שורה|line(\s*(no|#|number))?|po\s*line|item\s*no)\s*$/i },
     { key: 'order', label: 'מס׳ הזמנה', re: /הזמנ|\bpo\b|p\.o|order/i },
     { key: 'supplierNo', label: 'מס׳ ספק', re: /((מס|מספר|קוד|ח\.?פ)[^א-ת]{0,3}ספק)|(ספק[^א-ת]{0,3}(מס|מספר|קוד|#))|((supplier|vendor)\s*(no|num|number|code|id|#))/i },
@@ -299,8 +299,8 @@
     if (!s) return 'open';
     if (/בוטל|מבוטל|cancel/.test(s)) return 'cancelled';
     if (/חלק|partial/.test(s)) return 'open';
-    if (/סגור|closed|complete|הושלם/.test(s)) return 'closed';
     if (/סופק|התקבל|נקלט|הגיע|deliver|receiv|supplied/.test(s)) return 'supplied';
+    if (/סגור|closed|complete|הושלם/.test(s)) return 'closed';
     if (/עיכוב|מעוכב|באיחור|איחור|delay|late|חריג|תקוע|בעי|hold|חסום|דחוף/.test(s)) return 'delayed';
     return 'open';
   };

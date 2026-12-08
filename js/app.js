@@ -1169,8 +1169,19 @@
   function importDialog(ds, p, fname, sheets) {
     const isBom = ds === 'bom';
     // ברירת מחדל: הגיליון עם הכי הרבה נתונים
+    // ברירת מחדל: גיליון הנתונים האמיתי — זה שבשורת הכותרות שלו יש הכי הרבה עמודות מוכרות (הזמנה, מק"ט, כמות, ספק…)
+    // ושיש בו הכי הרבה שורות מלאות; לא גיליון סיכום/דשבורד
+    const ROLES_FOR = isBom ? D.BOM_ROLES : D.ROLES;
+    const scoreOf = (sh) => {
+      const hr = detectHeader(sh.rows); const hs = headersOf(sh, hr);
+      const hits = ROLES_FOR.filter((r) => hs.some((h) => r.re.test(h))).length;
+      let n = 0; for (let i = hr + 1; i < sh.rows.length; i++) { const r = sh.rows[i]; if (r && r.some((v) => v !== '' && v != null)) n++; }
+      sh._hits = hits; sh._n = n;
+      return (hits >= 3 ? 1e7 : 0) + hits * 1e5 + n;
+    };
+    sheets.forEach((sh) => (sh._score = scoreOf(sh)));
     if (sheets.length > 1) sheets = [...sheets, combineSheets(sheets)];
-    let si = sheets.reduce((bi, sh, i) => (!sh.combined && sh.rows.length > sheets[bi].rows.length ? i : bi), 0);
+    let si = sheets.reduce((bi, sh, i) => (!sh.combined && sh._score > sheets[bi]._score ? i : bi), 0);
     const body = document.createElement('div');
     body.className = 'import-dlg';
     const existing = Store.rows('orders').length;
@@ -1188,7 +1199,7 @@
         <div class="imp-file">${icon('table', 18)}<b>${esc(fname)}</b><span class="muted">${fmtN(data.length)} שורות נתונים · ${fmtN(headers.length)} עמודות</span></div>
         ${sh.noCache ? `<p class="note warn">${icon('alert', 14)} ב-${fmtN(sh.noCache)} תאים יש נוסחה בלי ערך שמור, ולכן הם ייכנסו ריקים. פתח את הקובץ באקסל, שמור אותו פעם אחת (כדי שהערכים יחושבו) וייבא שוב.</p>` : ''}
         <div class="grid3">
-          <label class="field"><span>גיליון</span><select data-sheet>${sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>גיליון</span><select data-sheet>${sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${esc(s.name)}${s._n != null ? ` (${fmtN(s._n)} שורות)` : ''}</option>`).join('')}</select></label>
           <label class="field"><span>שורת הכותרות</span><select data-hr>${sh.rows.slice(0, 20).map((r, i) => `<option value="${i}" ${i === hr ? 'selected' : ''}>שורה ${i + 1}: ${esc((r || []).filter((v) => v !== '' && v != null).slice(0, 3).join(' | ').slice(0, 50))}</option>`).join('')}</select></label>
           ${isBom ? '' : `<label class="field"><span>אופן הייבוא</span><select data-mode>
             <option value="replace">${existing ? 'החלפה מלאה — הטבלה זהה לקובץ, שורה לשורה' : 'ייבוא — שורה לשורה כמו בקובץ'}</option>
@@ -1239,12 +1250,12 @@
     const vals = values.filter((v) => v !== '' && v != null).slice(0, 200);
     if (!vals.length) return 'text';
     const dates = vals.filter((v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)).length;
-    if (dates / vals.length >= 0.7) return 'date';
+    if (dates / vals.length >= 0.4) return 'date'; // עמודת תאריכים גם כשחלק מהתאים טקסט ("ללא מעקב")
     if (NUM_HDR.test(name) && vals.filter((v) => typeof v === 'number').length / vals.length >= 0.7) return 'number';
     return 'text';
   }
   function guessWidth(name, values) {
-    let w = String(name).length * 8 + 46;
+    let w = [...String(name)].reduce((a, ch) => a + (/[A-Z]/.test(ch) ? 10.5 : 8), 0) + 50;
     values.slice(0, 200).forEach((v) => { w = Math.max(w, String(v ?? '').length * 7.4 + 24); });
     return Math.round(Math.max(80, Math.min(300, w)));
   }
