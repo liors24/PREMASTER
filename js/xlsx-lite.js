@@ -189,11 +189,11 @@
       }
       onp(base + span, `קורא גיליון "${s.getAttribute('name')}"`, `${rowCount.toLocaleString('en-US')} שורות`);
       for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
-      // תאים ממוזגים באזור הכותרות: הערך מועתק לכל התאים שבמיזוג (כותרות קבוצה)
+      // תאים ממוזגים: הערך מועתק לכל התאים שבמיזוג — כל שורה מקבלת את הפרטים שלה (כמו שרואים באקסל)
       const mRe = /<(?:\w+:)?mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g; let mm;
       while ((mm = mRe.exec(text))) {
-        const c1 = colIndex(mm[1]), r1 = +mm[2] - 1, c2 = colIndex(mm[3]), r2 = Math.min(+mm[4] - 1, 30);
-        if (r1 > 30) continue;
+        const c1 = colIndex(mm[1]), r1 = +mm[2] - 1, c2 = colIndex(mm[3]), r2 = +mm[4] - 1;
+        if (r2 - r1 > 5000 || c2 - c1 > 200) continue;
         const v = (rows[r1] || [])[c1]; if (v === '' || v == null) continue;
         for (let r = r1; r <= r2; r++) { rows[r] ||= []; for (let c = c1; c <= c2; c++) { if (rows[r][c] === '' || rows[r][c] == null) rows[r][c] = v; } for (let k = 0; k < rows[r].length; k++) if (rows[r][k] === undefined) rows[r][k] = ''; }
       }
@@ -312,7 +312,7 @@
         } else if (t === 0x0207 && pendingStr) { set(pendingStr[0], pendingStr[1], xlStr(o, 2)); pendingStr = null; }
         else if (t === 0x00e5) { const n = ushort(o); for (let k = 0; k < n; k++) { const q = o + 2 + k * 8; merges.push([ushort(q), ushort(q + 2), ushort(q + 4), ushort(q + 6)]); } }
       }
-      for (const [r1, r2, c1, c2] of merges) { if (r1 > 30) continue; const v = (rows[r1] || [])[c1]; if (v === '' || v == null) continue; for (let r = r1; r <= Math.min(r2, 30); r++) for (let c = c1; c <= c2; c++) { rows[r] ||= []; if (rows[r][c] === '' || rows[r][c] == null) rows[r][c] = v; } }
+      for (const [r1, r2, c1, c2] of merges) { if (r2 - r1 > 5000 || c2 - c1 > 200) continue; const v = (rows[r1] || [])[c1]; if (v === '' || v == null) continue; for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) { rows[r] ||= []; if (rows[r][c] === '' || rows[r][c] == null) rows[r][c] = v; } }
       for (let r = 0; r < rows.length; r++) { const a = rows[r] || []; for (let k = 0; k < a.length; k++) if (a[k] === undefined) a[k] = ''; rows[r] = a; }
       sheets.push({ name: bs.name, rows });
     }

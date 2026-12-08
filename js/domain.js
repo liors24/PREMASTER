@@ -222,6 +222,11 @@
       const got = D.isReceived(r);
       if (got && !r.c.r_rdate) { r.c.r_rdate = D.today(); if (!r.c.r_rby && u) r.c.r_rby = u.first + ' ' + u.last; Store.touch(r); changed = true; }
       if (!got && r.c.r_rdate && r.c.r_rby && !r.manualDate) { r.c.r_rdate = ''; r.c.r_rby = ''; Store.touch(r); changed = true; }
+      // אחרי ייבוא מחדש של טבלת ההזמנות — קישור מחדש לפי מס' הזמנה + שורה + מק"ט
+      if (m.order && (!r.ord || !(Store.rowById('orders', r.ord) || {}).c || Store.rowById('orders', r.ord).deleted)) {
+        const hit = Store.rows('orders').find((o) => String(o.c[m.order] ?? '') === String(r.c.r_po ?? '') && (!m.line || !r.c.r_line || String(o.c[m.line] ?? '') === String(r.c.r_line)) && (!m.part || !r.c.r_pn || String(o.c[m.part] ?? '') === String(r.c.r_pn)));
+        if (hit && hit.id !== r.ord) { r.ord = hit.id; Store.touch(r); changed = true; }
+      }
       if (r.ord) { const s0 = sums.get(r.ord) || 0; sums.set(r.ord, s0 + (got ? (D.numOf(r.c.r_qty) || 0) : 0)); }
     }
     if (m.qtySupplied) for (const [id, sum] of sums) {

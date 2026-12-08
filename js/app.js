@@ -1191,8 +1191,8 @@
           <label class="field"><span>גיליון</span><select data-sheet>${sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
           <label class="field"><span>שורת הכותרות</span><select data-hr>${sh.rows.slice(0, 20).map((r, i) => `<option value="${i}" ${i === hr ? 'selected' : ''}>שורה ${i + 1}: ${esc((r || []).filter((v) => v !== '' && v != null).slice(0, 3).join(' | ').slice(0, 50))}</option>`).join('')}</select></label>
           ${isBom ? '' : `<label class="field"><span>אופן הייבוא</span><select data-mode>
-            <option value="${existing ? 'upsert' : 'replace'}">${existing ? 'עדכון לפי מפתח + הוספת חדשות' : 'ייבוא ראשוני'}</option>
-            ${existing ? '<option value="append">הוספת כל השורות כחדשות</option><option value="replace">החלפת כל הנתונים</option>' : ''}</select></label>`}
+            <option value="replace">${existing ? 'החלפה מלאה — הטבלה זהה לקובץ, שורה לשורה' : 'ייבוא — שורה לשורה כמו בקובץ'}</option>
+            ${existing ? '<option value="upsert">עדכון שורות קיימות לפי מפתח + הוספת חדשות</option><option value="append">הוספת כל השורות כחדשות</option>' : ''}</select></label>`}
         </div>
         ${!isBom && existing ? `<label class="field" data-keywrap><span>עמודת מפתח לזיהוי שורה קיימת (למשל מס׳ הזמנה + שורה)</span><select data-key multiple size="3">${headers.map((h, i) => `<option value="${i}" ${D.ROLES.find((r) => r.key === 'order').re.test(h) || (D.ROLES.find((r) => r.key === 'part').re.test(h)) ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select><small class="muted">אפשר לבחור כמה עמודות עם Ctrl. שורה שהמפתח שלה קיים תתעדכן, אחרת תתווסף.</small></label>` : ''}
         ${isBom ? `<p class="muted sm-note">התאם את עמודות הקובץ לשדות ה-BOM. שאר העמודות בקובץ ייכנסו כעמודות נוספות בטבלה.</p>
@@ -1308,6 +1308,7 @@
     prog.set(0.82, 'בונה לשוניות פרויקט', `${fmtN(data.length)} שורות`);
     await UI.yieldUI();
     Store.commit();
+    if (Store.rows('receipts').length) D.afterReceiptsChange();
     // לשוניות הפרויקט נבנות אוטומטית מעמודת הפרויקט
     const r = D.syncProjects();
     r.created.forEach((x) => S.newTabs.add(x.id));
@@ -1322,6 +1323,7 @@
     UI.modal({
       title: 'הייבוא הושלם',
       body: `<div class="imp-sum"><div><b>${fmtN(data.length)}</b><span>שורות נתונים בקובץ</span></div><div><b>${fmtN(created)}</b><span>הזמנות חדשות</span></div><div><b>${fmtN(updated)}</b><span>עודכנו</span></div><div><b>${fmtN(data.length - created - updated)}</b><span>ללא שינוי</span></div></div>
+        <p class="note${mode === 'replace' && Store.rows('orders').length !== data.length ? ' warn' : ''}">${icon('table', 14)} בטבלה עכשיו ${fmtN(Store.rows('orders').length)} שורות${mode === 'replace' ? (Store.rows('orders').length === data.length ? ' — זהה לקובץ, שורה לשורה.' : ' — שונה ממספר השורות בקובץ.') : '.'}</p>
         ${skipped ? `<p class="muted">${fmtN(skipped)} שורות ריקות לגמרי בקובץ דולגו.</p>` : ''}<p class="muted">סה"כ בטבלה עכשיו: ${fmtN(Store.rows('orders').length)} הזמנות.</p>`,
       actions: [{ label: 'סגירה', primary: true }],
     });
