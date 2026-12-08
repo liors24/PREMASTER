@@ -29,11 +29,13 @@
     if (s.trim() === '') return '';
     if (col.type === 'number') { const n = +s.replace(/[,\s₪$€]/g, ''); return isNaN(n) ? s : n; }
     if (col.type === 'date') return parseDate(s);
+    if (col.type === 'check') return /^(1|true|v|✓|✔|x|yes|כן|התקבל|y)$/i.test(s.trim()) ? true : '';
     return s;
   }
   const H_CACHE = new Map();
   const NUMF = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
   function display(col, v) {
+    if (col.type === 'check') return v === true || v === 'true' || v === 1 ? 'V' : '';
     if (v == null || v === '') return '';
     if (col.type === 'date') return fmtDate(String(v));
     if (col.type === 'number' && typeof v === 'number') return Number.isInteger(v) && Math.abs(v) < 1000 ? String(v) : NUMF.format(v);
@@ -315,7 +317,8 @@
           const txt = display(col, v);
           const d = decorate ? decorate(row, col, v, txt) : null;
           const cls = 'gc t-' + (col.type || 'text') + (wrap ? ' wrap' : '') + (col.align ? ' al-' + col.align : '') + (this.isFrz(col, j) ? ' frz' : '') + (!col.virtual && this.o.readOnly && this.o.readOnly(col, row) ? ' ro' : '') + (d && d.cls ? ' ' + d.cls : '');
-          html += `<div class="${cls}" data-c="${j}" style="width:${col.width}px" role="gridcell">${d && d.html != null ? d.html : esc(txt)}</div>`;
+          const inner = d && d.html != null ? d.html : col.type === 'check' ? `<span class="cbx${txt ? ' on' : ''}" role="checkbox" aria-checked="${!!txt}">${UI.icon('check', 14)}</span>` : esc(txt);
+          html += `<div class="${cls}" data-c="${j}" style="width:${col.width}px" role="gridcell">${inner}</div>`;
         }
         html += '</div>';
       }
@@ -438,6 +441,7 @@
       const h = this.hit(t);
       if (!h) return;
       this.commitEdit();
+      if (e.button === 0 && t.closest('.cbx') && h.type === 'cell') { this.active = { r: h.r, c: h.c }; this.setSel([{ r1: h.r, c1: h.c, r2: h.r, c2: h.c }], this.active, true); e.preventDefault(); return this.toggleCheck(); }
       const add = e.ctrlKey || e.metaKey, ext = e.shiftKey;
       const lastC = this.cols.length - 1, lastR = this.view.length - 1;
       if (e.button === 2) { // לחיצה ימנית: לא לשבור בחירה קיימת
@@ -679,6 +683,7 @@
       if (k === 'Home') { e.preventDefault(); return ctrl ? this.move(-1e7, -1e7) : this.move(0, -1e7); }
       if (k === 'End') { e.preventDefault(); return ctrl ? this.move(1e7, 1e7) : this.move(0, 1e7); }
       if (k === 'Tab') { e.preventDefault(); return this.move(0, e.shiftKey ? -1 : 1); }
+      if (k === ' ' && this.cols[this.active.c] && this.cols[this.active.c].type === 'check') { e.preventDefault(); return this.toggleCheck(); }
       if (k === 'Enter') { e.preventDefault(); if (e.shiftKey) return this.move(-1, 0); return this.startEdit(); }
       if (k === 'F2') { e.preventDefault(); return this.startEdit(); }
       if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return this.clearSelection(); }
@@ -694,10 +699,21 @@
     }
 
     /* ================= עריכה ================= */
+    /** תיבת סימון: מסמנים/מבטלים בכל התאים המסומנים בעמודה הפעילה */
+    toggleCheck() {
+      const col = this.cols[this.active.c]; if (!col || col.type !== 'check') return;
+      const row0 = this.view[this.active.r]; if (!row0) return;
+      if (this.isRO(col, row0)) return UI.toast(col.virtual ? 'העמודה הזו מחושבת אוטומטית.' : 'אין לך הרשאה לסמן בעמודה הזו.', 'info');
+      const next = this.val(row0, col) === true ? '' : true;
+      const rows = new Set([row0]);
+      for (const g0 of this.ranges) { const g = this.norm(g0); if (this.active.c < g.c1 || this.active.c > g.c2) continue; for (let r = g.r1; r <= g.r2; r++) if (this.view[r]) rows.add(this.view[r]); }
+      this.transact((tx) => rows.forEach((row) => { if (this.isRO(col, row)) return; tx.touch(row); row.c[col.id] = next; }));
+    }
     startEdit(initial) {
       if (!this.view.length || !this.cols.length) return;
       const { r, c } = this.active;
       const row = this.view[r], col = this.cols[c];
+      if (col.type === 'check' && initial == null) return this.toggleCheck();
       if (this.isRO(col, row)) return UI.toast(col.virtual ? 'העמודה הזו מחושבת אוטומטית ואינה ניתנת לעריכה.' : 'אין לך הרשאה לערוך את העמודה הזו.', 'info');
       this.ensureVisible(r, c);
       const rect = this.rectOf({ r1: r, r2: r, c1: c, c2: c });
@@ -1003,7 +1019,7 @@
         { label: 'הוספת עמודה משמאל', icon: 'plus', action: () => this.addColumn(j, 1) },
         { sep: true },
         { title: 'סוג נתונים' },
-        typeItem('text', 'טקסט'), typeItem('number', 'מספר'), typeItem('date', 'תאריך'),
+        typeItem('text', 'טקסט'), typeItem('number', 'מספר'), typeItem('date', 'תאריך'), typeItem('check', 'תיבת סימון'),
         { sep: true },
         { title: 'יישור בעמודה' },
         ...[['right', 'ימין'], ['center', 'מרכז'], ['left', 'שמאל'], ['', 'לפי הגדרת הטבלה']].map(([k, l]) => ({ label: ((col.align || '') === k ? '✓ ' : '') + l, icon: k ? 'align-' + k : 'refresh', action: () => { if (k) col.align = k; else delete col.align; Store.touch(col); Store.commit(); this.refresh(true); } })),

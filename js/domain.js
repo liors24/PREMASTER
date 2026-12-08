@@ -12,6 +12,7 @@
     { key: 'qtySupplied', label: 'כמות שסופקה', re: /(כמות.*(סופק|התקבל|נקלט|אספק))|((סופק|התקבל).*כמות)|received|delivered\s*qty|qty\s*rec/i },
     { key: 'qty', label: 'כמות', re: /כמות|qty|quantity/i },
     { key: 'part', label: 'מק"ט', re: /מק["'״]?ט|מקט|part|p\/n|\bpn\b|catalog|קטלוג/i },
+    { key: 'line', label: 'שורת הזמנה', re: /^\s*(שורה|שורת\s*הזמנה|מס['׳]?\s*שורה|line(\s*(no|#|number))?|po\s*line|item\s*no)\s*$/i },
     { key: 'order', label: 'מס׳ הזמנה', re: /הזמנ|\bpo\b|p\.o|order/i },
     { key: 'supplierNo', label: 'מס׳ ספק', re: /((מס|מספר|קוד|ח\.?פ)[^א-ת]{0,3}ספק)|(ספק[^א-ת]{0,3}(מס|מספר|קוד|#))|((supplier|vendor)\s*(no|num|number|code|id|#))/i },
     { key: 'supplier', label: 'שם ספק', re: /ספק|supplier|vendor/i },
@@ -63,14 +64,15 @@
     ['del', 'מחיקת שורות'],
     ['import', 'ייבוא קבצים'],
     ['bom', 'עריכת BOM'],
+    ['receive', 'קבלת סחורה (פיצול משלוחים וסימון "התקבל")'],
     ['admin', 'ניהול עמודות, סטטוסים ופרויקטים'],
   ];
   const FIELD_COLS = ['@qty', '@qtySupplied', '@update'];
   D.DEFAULT_PERMS = {
-    manager: { cols: 'all', add: true, del: true, import: true, bom: true, admin: true },
-    expediter: { cols: 'all', add: true, del: false, import: false, bom: false, admin: false },
-    ops: { cols: FIELD_COLS, add: false, del: false, import: false, bom: false, admin: false },
-    buyer: { cols: FIELD_COLS, add: true, own: true, del: false, import: false, bom: false, admin: false },
+    manager: { cols: 'all', add: true, del: true, import: true, bom: true, receive: true, admin: true },
+    expediter: { cols: 'all', add: true, del: false, import: false, bom: false, receive: true, admin: false },
+    ops: { cols: FIELD_COLS, add: false, del: false, import: false, bom: false, receive: true, admin: false },
+    buyer: { cols: FIELD_COLS, add: true, own: true, del: false, import: false, bom: false, receive: false, admin: false },
   };
   D.perms = (role) => {
     if (role === 'manager') return D.DEFAULT_PERMS.manager; // למנהל רכש תמיד הכול
@@ -168,6 +170,94 @@
     if (!v) return false; const k = String(v); let r = spMemo.get(k);
     if (r === undefined) { r = D.SPECIAL_DATES.includes(D.toISO(k)); if (spMemo.size > 3000) spMemo.clear(); spMemo.set(k, r); }
     return r;
+  };
+  /* ================= קבלת סחורה ================= */
+  D.RCV = { ship: 'r_ship', recv: 'r_recv', po: 'r_po', line: 'r_line', pn: 'r_pn', desc: 'r_desc', sup: 'r_sup', proj: 'r_proj', ordqty: 'r_ordqty', qty: 'r_qty', eta: 'r_eta', doc: 'r_doc', rdate: 'r_rdate', rby: 'r_rby', loc: 'r_loc', note: 'r_note' };
+  D.RSTATE = { got: { label: 'התקבל', cls: 'supplied' }, way: { label: 'בדרך', cls: 'open' }, late: { label: 'באיחור', cls: 'delayed' } };
+  D.ensureReceiptsSchema = () => {
+    const ds = Store.db.datasets.receipts; if (!ds) return;
+    // משלימים עמודות בסיס שחסרות (למשל אחרי מחיקת טבלה) — בלי לגעת בעמודות שהמשתמש שינה
+    const have = new Set(ds.columns.map((c) => c.id));
+    const defs = Store.receiptDefaults ? Store.receiptDefaults() : [];
+    let changed = false;
+    for (const c of defs) if (!have.has(c.id)) { ds.columns.push(c); changed = true; }
+    if (changed) Store.commit();
+  };
+  D.isReceived = (r) => r.c.r_recv === true || r.c.r_recv === 'true';
+  D.receiptState = (r) => (D.isReceived(r) ? 'got' : r.c.r_eta && String(r.c.r_eta).slice(0, 10) < D.today() ? 'late' : 'way');
+  D.receiptsFor = (p) => { const rows = Store.rows('receipts'); if (!p) return rows; const k = projKey(p); return rows.filter((r) => pk(r.c.r_proj) === k); };
+  /** SHIP CODE: מספר ההזמנה + מספר מנה רץ (4500123-01, ‎-02 …). בלי מספר הזמנה: SH-תאריך-מספר */
+  D.nextShipCode = (po) => {
+    const base = String(po || '').trim() || 'SH-' + D.today().slice(2).replace(/-/g, '');
+    const re = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)$');
+    let max = 0;
+    for (const r of Store.db.datasets.receipts.rows) { const m = re.exec(String(r.c.r_ship || '')); if (m) max = Math.max(max, +m[1]); }
+    return base + '-' + String(max + 1).padStart(2, '0');
+  };
+  /** פיצול שורת הזמנה למשלוחים: batches = [{qty, eta, doc}] */
+  D.createShipments = (order, batches) => {
+    const m = D.mapping(); const ds = Store.db.datasets.receipts;
+    const u = D.me();
+    let o = ds.rows.reduce((a, r) => Math.max(a, r.o || 0), 0);
+    const pick = (k) => (m[k] ? order.c[m[k]] ?? '' : '');
+    const created = [];
+    for (const b of batches) {
+      const code = D.nextShipCode(pick('order'));
+      const row = { id: Store.uid(), o: ++o, createdAt: Store.now(), createdBy: u ? u.id : '', ord: order.id, c: {
+        r_ship: code, r_po: pick('order'), r_line: pick('line'), r_pn: pick('part'), r_desc: pick('desc'), r_sup: pick('supplier'), r_proj: pick('project'),
+        r_ordqty: D.numOf(pick('qty')) ?? '', r_qty: b.qty === '' || b.qty == null ? '' : +b.qty, r_eta: b.eta || '', r_doc: b.doc || '', r_recv: '', r_note: b.note || '' } };
+      Store.touch(row); ds.rows.push(row); created.push(row);
+    }
+    Store.commit();
+    return created;
+  };
+  /**
+   * אחרי שינוי בקבלות: תאריך קבלה ו"נקלט ע"י" מתמלאים אוטומטית, והכמות שהתקבלה בהזמנה
+   * מתעדכנת לסכום המשלוחים שהתקבלו (רק בהזמנות שיש להן משלוחים).
+   */
+  D.afterReceiptsChange = () => {
+    const m = D.mapping(); const u = D.me(); let changed = false;
+    const sums = new Map();
+    for (const r of Store.rows('receipts')) {
+      const got = D.isReceived(r);
+      if (got && !r.c.r_rdate) { r.c.r_rdate = D.today(); if (!r.c.r_rby && u) r.c.r_rby = u.first + ' ' + u.last; Store.touch(r); changed = true; }
+      if (!got && r.c.r_rdate && r.c.r_rby && !r.manualDate) { r.c.r_rdate = ''; r.c.r_rby = ''; Store.touch(r); changed = true; }
+      if (r.ord) { const s0 = sums.get(r.ord) || 0; sums.set(r.ord, s0 + (got ? (D.numOf(r.c.r_qty) || 0) : 0)); }
+    }
+    if (m.qtySupplied) for (const [id, sum] of sums) {
+      const o = Store.rowById('orders', id); if (!o || o.deleted) continue;
+      if (D.numOf(o.c[m.qtySupplied]) !== sum) { o.c[m.qtySupplied] = sum; Store.touch(o); changed = true; }
+    }
+    if (changed) Store.commit();
+    return changed;
+  };
+  D.receiptStats = (rows) => {
+    const s = { all: rows.length, got: 0, way: 0, late: 0, today: 0, week: 0, qtyGot: 0, qtyAll: 0, bySup: new Map(), byProj: new Map() };
+    const today = D.today(); const wk = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+    for (const r of rows) {
+      const st = D.receiptState(r); s[st]++;
+      const q = D.numOf(r.c.r_qty) || 0; s.qtyAll += q; if (st === 'got') s.qtyGot += q;
+      if (st === 'got' && String(r.c.r_rdate || '').slice(0, 10) === today) s.today++;
+      const eta = String(r.c.r_eta || '').slice(0, 10); if (st !== 'got' && eta && eta >= today && eta <= wk) s.week++;
+      const sup = String(r.c.r_sup || '').trim() || 'ללא ספק'; const a = s.bySup.get(sup) || { got: 0, way: 0, late: 0 }; a[st]++; s.bySup.set(sup, a);
+      const pj = String(r.c.r_proj || '').trim() || 'ללא פרויקט'; const b = s.byProj.get(pj) || { got: 0, way: 0, late: 0 }; b[st]++; s.byProj.set(pj, b);
+    }
+    return s;
+  };
+  /** BOM מול קבלות: לכל שורת BOM כמה התקבל בפועל (לפי מק"ט בפרויקט), ולכל מכלול אחוז השלמה */
+  D.bomReceived = (p) => {
+    const bm = D.bomMapping(); const lines = p ? D.bomLines(p) : Store.rows('bom');
+    const got = new Map();
+    for (const r of D.receiptsFor(p)) { if (!D.isReceived(r)) continue; const k = pk(r.c.r_proj) + '|' + normPart(r.c.r_pn); got.set(k, (got.get(k) || 0) + (D.numOf(r.c.r_qty) || 0)); }
+    const left = new Map(got); const perLine = new Map(); const asm = new Map();
+    for (const b of lines) {
+      const k = (p ? projKey(p) : D.bomProjOf(b)) + '|' + normPart(b.c[bm.part]);
+      const req = D.numOf(b.c[bm.qty]) || 0; const have = left.get(k) || 0; const take = Math.min(req, have); left.set(k, have - take);
+      perLine.set(b.id, { req, got: take });
+      const an = String(b.c[bm.assembly] || '').trim() || 'ללא מכלול'; const a = asm.get(an) || { req: 0, got: 0, lines: 0, full: 0 };
+      a.req += req; a.got += take; a.lines++; if (req && take >= req) a.full++; asm.set(an, a);
+    }
+    return { perLine, asm };
   };
   /** מי יכול לפתוח לשונית פרויקט: מנהל רכש וקדמים */
   D.canTabs = () => { const u = D.me(); return D.can('admin') || !!(u && u.role === 'expediter'); };

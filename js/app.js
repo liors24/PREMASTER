@@ -465,7 +465,7 @@
     $('#userBtn').addEventListener('click', (e) => userMenu(e.currentTarget));
     $('#syncPill').addEventListener('click', () => Store.syncNow());
     $('#themeBtn').addEventListener('click', (e) => Theme.toggle(e.currentTarget));
-    D.ensureBomSchema();
+    D.ensureBomSchema(); D.ensureReceiptsSchema();
     D.syncProjects();
     renderTabs();
     renderMain();
@@ -478,8 +478,8 @@
     Notifier.start();
     if (location.hash === '#delayed') { history.replaceState(null, '', location.pathname + location.search); setTimeout(openDelayed, 300); }
   }
-  const FIXED = ['home', 'main', 'bom'];
-  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable' };
+  const FIXED = ['home', 'main', 'bom', 'recv'];
+  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable', recv: 'rtable' };
   function go(tab, sub) {
     S.route = { tab, sub: sub || DEFAULT_SUB[tab] || (S.route.tab === tab ? S.route.sub : 'dashboard') };
     S.catFilter = null;
@@ -495,6 +495,7 @@
     let h = `<button class="tab ${t === 'home' ? 'on' : ''}" data-tab="home" role="tab">${icon('chart', 15)}<span>דשבורד משולב</span></button>
       <button class="tab ${t === 'main' ? 'on' : ''}" data-tab="main" role="tab">${icon('table', 15)}<span>הזמנות</span><em>${fmtN(Store.rows('orders').length)}</em></button>
       <button class="tab ${t === 'bom' ? 'on' : ''}" data-tab="bom" role="tab">${icon('layers', 15)}<span>BOM</span><em>${fmtN(Store.rows('bom').length)}</em></button>
+      <button class="tab ${t === 'recv' ? 'on' : ''}" data-tab="recv" role="tab" title="משלוחים שעוד לא התקבלו">${icon('box', 15)}<span>קבלת סחורה</span><em>${fmtN(Store.rows('receipts').filter((r) => !D.isReceived(r)).length)}</em></button>
       <span class="tab-sep" aria-hidden="true"></span>`;
     for (const p of projects) {
       const n = D.projectRows(p).length;
@@ -788,11 +789,12 @@
       home: [],
       main: [['orders', 'table', 'טבלת הזמנות'], ['odash', 'chart', 'דשבורד הזמנות']],
       bom: [['bomtable', 'table', 'טבלת BOM'], ['bdash', 'chart', 'דשבורד BOM']],
+      recv: [['rtable', 'table', 'משלוחים'], ['rdash', 'chart', 'דשבורד קבלות'], ['rbom', 'layers', 'BOM מול קבלות']],
     };
-    const subs = p ? [['dashboard', 'chart', 'דשבורד משולב'], ['orders', 'table', 'הזמנות'], ['bom', 'layers', 'BOM']] : SUBS[S.route.tab];
+    const subs = p ? [['dashboard', 'chart', 'דשבורד משולב'], ['orders', 'table', 'הזמנות'], ['bom', 'layers', 'BOM'], ['recv', 'box', 'קבלת סחורה'], ['rbomp', 'layers', 'BOM מול קבלות']] : SUBS[S.route.tab];
     if (subs.length && !subs.some((x) => x[0] === S.route.sub)) S.route.sub = subs[0][0];
     if (!subs.length) S.route.sub = 'home';
-    const TITLES = { home: 'דשבורד משולב', main: 'הזמנות', bom: 'BOM' };
+    const TITLES = { home: 'דשבורד משולב', main: 'הזמנות', bom: 'BOM', recv: 'קבלת סחורה' };
     main.innerHTML = `
       <div class="view-head">
         <div class="vh-title">${p ? `<i class="pdot lg" style="--pc:${p.color}"></i><h1>${esc(p.name)}</h1>` : `<h1>${TITLES[S.route.tab]}</h1>`}</div>
@@ -808,11 +810,21 @@
     else if (sub === 'bom') renderBom(v, p);
     else if (sub === 'bdash') renderBomDash(v);
     else if (sub === 'dashboard') renderDashboard(v, p);
+    else if (sub === 'rtable') renderReceipts(v, null);
+    else if (sub === 'recv') renderReceipts(v, p);
+    else if (sub === 'rdash') renderReceiptsDash(v, null);
+    else if (sub === 'rbom') renderReceiptsBom(v, null);
+    else if (sub === 'rbomp') renderReceiptsBom(v, p);
     else renderHome(v);
+    // ייצוא מעוצב לאקסל מכל דשבורד
+    if (!isGridView()) {
+      const vh = main.querySelector('.view-head');
+      if (vh) { vh.insertAdjacentHTML('beforeend', `<button class="btn btn-soft dash-exp" id="dashExp" type="button">${icon('download', 16)}<span>ייצוא לאקסל</span></button>`); $('#dashExp').onclick = () => exportDashboard(sub, p); }
+    }
     if (!isGridView()) setStatus('');
     countUp(v, anim);
   }
-  const isGridView = () => ['orders', 'bom', 'bomtable'].includes(S.route.sub);
+  const isGridView = () => ['orders', 'bom', 'bomtable', 'rtable', 'recv'].includes(S.route.sub);
 
   function renderLock(main, p) {
     main.innerHTML = `<div class="lock-screen"><form class="card form-card narrow" id="lockForm">
@@ -842,6 +854,7 @@
           <button class="btn btn-soft" id="addRow">${icon('plus', 16)}<span>שורה</span></button>
           <button class="btn btn-soft" id="imp">${icon('upload', 16)}<span>ייבוא אקסל</span></button>
           <button class="btn btn-soft" id="exp">${icon('download', 16)}<span>ייצוא</span></button>
+          <button class="btn btn-soft" id="shipBtn" title="פיצול שורת ההזמנה המסומנת למשלוחים (קבלת סחורה)">${icon('box', 16)}<span>משלוחים</span></button>
         </div>
         <div class="tb-group">
           <button class="icon-btn" id="undo" title="ביטול (Ctrl+Z)" aria-label="ביטול">${icon('undo', 17)}</button>
@@ -894,7 +907,8 @@
         ? `<div><b>אין עדיין הזמנות בפרויקט ${esc(p.name)}</b><p>${m.project ? `שורות שבעמודת "${esc(colName(m.project))}" כתוב בהן "${esc(p.name)}" יופיעו כאן אוטומטית. אפשר גם להוסיף שורה חדשה.` : 'עוד לא הוגדרה עמודת פרויקט. פתח "עמודות" וסמן איזו עמודה מציינת את הפרויקט.'}</p></div>`
         : '<div><b>אין הזמנות</b><p>הוסף שורה או ייבא קובץ אקסל.</p></div>',
     });
-    applyCaps({ addRow: 'add', imp: 'import', del: 'del', clearTbl: 'admin', colsBtn: 'admin', statusBtn: 'admin' });
+    applyCaps({ addRow: 'add', imp: 'import', del: 'del', clearTbl: 'admin', colsBtn: 'admin', statusBtn: 'admin', shipBtn: 'receive' });
+    $('#shipBtn').onclick = () => { const r = g.view[g.active ? g.active.r : -1]; shipmentDialog(r || null, p); };
     $('#clearTbl').onclick = () => clearTableDialog('orders', p);
     S.quickProject = p;
     renderQuick();
@@ -997,7 +1011,8 @@
     const cols = Store.columns(ds);
     const m = ds === 'bom' ? D.bomMapping() : D.mapping();
     const ROLES = ds === 'bom' ? D.BOM_ROLES : D.ROLES;
-    const roleSel = (cid) => `<select data-role="${cid}"><option value="">—</option>${ROLES.map((r) => `<option value="${r.key}" ${m[r.key] === cid ? 'selected' : ''}>${r.label}</option>`).join('')}</select>`;
+    const noRoles = ds === 'receipts';
+    const roleSel = (cid) => noRoles ? '<span class="muted">—</span>' : `<select data-role="${cid}"><option value="">—</option>${ROLES.map((r) => `<option value="${r.key}" ${m[r.key] === cid ? 'selected' : ''}>${r.label}</option>`).join('')}</select>`;
     const body = document.createElement('div');
     body.innerHTML = `<p class="muted">שם, סוג ותפקיד לכל עמודה. התפקיד אומר למערכת איפה למצוא את הפרויקט, הסטטוס, המק"ט ותאריך האספקה — עליהם נשענים השיוך ללשוניות, הדשבורד וה-BOM.</p>
       <div class="col-row col-hdr"><span>מוצגת</span><span>שם</span><span>סוג</span><span>תפקיד</span><span>סדר</span></div>
@@ -1005,7 +1020,7 @@
         <div class="col-row ${c.id === focusId ? 'focus' : ''}" data-id="${c.id}">
           <label class="vis" title="הצגה/הסתרה"><input type="checkbox" ${c.hidden ? '' : 'checked'} data-vis></label>
           <input type="text" value="${esc(c.name)}" data-name aria-label="שם עמודה">
-          <select data-type><option value="text" ${c.type === 'text' ? 'selected' : ''}>טקסט</option><option value="number" ${c.type === 'number' ? 'selected' : ''}>מספר</option><option value="date" ${c.type === 'date' ? 'selected' : ''}>תאריך</option></select>
+          <select data-type><option value="text" ${c.type === 'text' ? 'selected' : ''}>טקסט</option><option value="number" ${c.type === 'number' ? 'selected' : ''}>מספר</option><option value="date" ${c.type === 'date' ? 'selected' : ''}>תאריך</option><option value="check" ${c.type === 'check' ? 'selected' : ''}>תיבת סימון</option></select>
           ${roleSel(c.id)}
           <span class="mv"><button type="button" class="icon-btn sm" data-up aria-label="למעלה">${icon('sortAsc', 14)}</button><button type="button" class="icon-btn sm" data-down aria-label="למטה">${icon('sortDesc', 14)}</button></span>
         </div>`).join('')}</div>
@@ -1038,9 +1053,9 @@
           const type = $('[data-type]', el).value;
           const hidden = !$('[data-vis]', el).checked;
           if (c.name !== name || c.type !== type || !!c.hidden !== hidden || c.order !== i) { Object.assign(c, { name, type, hidden, order: i }); Store.touch(c); }
-          const role = $('[data-role]', el).value; if (role) mapping[role] = id;
+          const rs = $('[data-role]', el); const role = rs ? rs.value : ''; if (role) mapping[role] = id;
         });
-        if (ds === 'bom') Store.db.settings.bomMapping = mapping; else Store.db.settings.mapping = mapping;
+        if (ds === 'bom') Store.db.settings.bomMapping = mapping; else if (ds === 'orders') Store.db.settings.mapping = mapping;
         Store.db.settings.updatedAt = Store.now();
         Store.commit(); D.syncProjects(); renderTabs(); renderMain();
       } }],
@@ -1344,16 +1359,303 @@
   }
 
   /* ================= ייצוא ================= */
+  /* צבע תא בייצוא — לפי אותם כללים כמו בטבלה */
+  const CAT_XF = { supplied: 'good', closed: 'purple', delayed: 'bad', open: 'info', cancelled: null };
+  function exportStyle(ds, col, row) {
+    const m = D.mapping();
+    if (ds === 'orders') {
+      if (col.id === m.status) return CAT_XF[D.cat(row)] || null;
+      if (col.id === m.qtySupplied) { const st = D.supplyState(row); return st === 'full' ? 'good' : st === 'part' ? 'warn' : st ? 'bad' : null; }
+      if ((col.id === m.due || /delivery\s*date/i.test(col.name)) && D.isSpecialDate(row.c[col.id])) return 'purple';
+      if (col.id === m.due && D.isOverdue(row)) return 'bad';
+    }
+    if (ds === 'receipts') {
+      if (col.id === '_rst') { const st = D.receiptState(row); return st === 'got' ? 'good' : st === 'late' ? 'bad' : 'info'; }
+      if (col.id === 'r_ship') return 'bold';
+    }
+    if (ds === 'bom' && col.id === '_st') { const t = String(row.__st || ''); return null; }
+    return null;
+  }
   function exportGrid(g, name) {
     const { cols, rows } = g.exportData();
+    const ds = g.o.dataset;
     const header = cols.map((c) => c.name);
-    const data = rows.map((r) => cols.map((c) => { const v = g.val(r, c); return c.type === 'date' ? Grid.util.fmtDate(String(v ?? '')) : v ?? ''; }));
-    const blob = XlsxLite.writeXlsx([{ name, header, rows: data, widths: cols.map((c) => c.width) }]);
+    const types = cols.map((c) => (c.type === 'number' || c.type === 'date' || c.type === 'check' ? c.type : 'text'));
+    const mq = ds === 'orders' ? D.mapping().qtySupplied : null;
+    const data = rows.map((r) => cols.map((c) => { const v = g.val(r, c); if (c.type === 'check') return v === true || v === 'true' ? true : ''; if (c.id === mq && (v === '' || v == null)) return 0; return v ?? ''; }));
+    const bomCls = { 'סופק': 'good', 'הוזמן': 'info', 'בעיכוב': 'bad', 'לא הוזמן': 'warn' };
+    const style = (ri, ci) => { const col = cols[ci], row = rows[ri]; if (ds === 'bom' && col.id === '_st') return bomCls[data[ri][ci]] || null; return exportStyle(ds, col, row); };
+    const u = D.me();
+    const filt = [g.search ? `חיפוש: "${g.search}"` : '', Object.keys(g.filters || {}).length ? `${Object.keys(g.filters).length} מסננים פעילים` : ''].filter(Boolean).join(' · ');
+    const blob = XlsxLite.writeXlsx([{ name, title: name, subtitle: `מעקב הזמנות רכש · יוצא ${fmtDateTime(Date.now())}${u ? ' ע"י ' + u.first + ' ' + u.last : ''} · ${fmtN(rows.length)} שורות${filt ? ' · ' + filt : ''}`, header, rows: data, types, style, widths: cols.map((c) => c.width) }]);
     download(blob, `${name}-${D.today()}.xlsx`);
+    UI.toast('הקובץ ירד — ' + fmtN(rows.length) + ' שורות', 'ok');
   }
+  const fmtDateTime = (t) => new Date(t).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   function download(blob, name) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  /* ================= קבלת סחורה ================= */
+  function renderReceipts(v, p) {
+    const RS = (S.rcvFilter ||= 'all');
+    v.innerHTML = `
+      <div class="toolbar">
+        <label class="search">${icon('search', 15)}<input type="search" id="q" placeholder="חיפוש SHIP CODE, הזמנה, מק&quot;ט, ספק…"></label>
+        <div class="tb-group">
+          <button class="btn btn-primary" id="newShip">${icon('plus', 16)}<span>קליטת משלוח</span></button>
+          <button class="btn btn-soft" id="markGot" title="סימון כל השורות המסומנות כ&quot;התקבל&quot;">${icon('check', 16)}<span>סימון התקבל</span></button>
+          <button class="btn btn-soft" id="exp">${icon('download', 16)}<span>ייצוא</span></button>
+        </div>
+        <div class="tb-group">
+          <button class="icon-btn" id="undo" title="ביטול (Ctrl+Z)" aria-label="ביטול">${icon('undo', 17)}</button>
+          <button class="icon-btn" id="redo" title="חזרה (Ctrl+Y)" aria-label="חזרה">${icon('redo', 17)}</button>
+        </div>
+        ${moreButton()}
+        <div class="more-tools" id="moreTools" ${S.moreOpen ? '' : 'hidden'}>
+          <div class="tb-group mt-i" style="--i:0">
+            <button class="icon-btn" id="addRow" title="שורה ריקה" aria-label="שורה ריקה">${icon('plus', 17)}</button>
+            <button class="icon-btn" id="bulk" title="הזנת ערך לכל המסומנים (Ctrl+Enter)" aria-label="הזנה מרובה">${icon('wand', 17)}</button>
+            <button class="icon-btn" id="del" title="מחיקת שורות מסומנות" aria-label="מחיקת שורות">${icon('trash', 17)}</button>
+          </div>
+          ${viewControls(1)}
+          <div class="tb-group mt-i" style="--i:3"><button class="btn btn-ghost" id="colsBtn">${icon('columns', 16)}<span>עמודות</span></button></div>
+        </div>
+        <div class="chips" id="chips"></div>
+      </div>
+      <div class="quick" id="rquick"></div>
+      <div class="grid-area" id="gridArea"></div>`;
+    const bm = D.bomMapping();
+    let asmIdx = null;
+    const asmOf = (r) => {
+      if (!asmIdx) { asmIdx = new Map(); for (const b of Store.rows('bom')) { const k = D.bomProjOf(b) + '|' + String(b.c[bm.part] || '').trim().toUpperCase(); if (!asmIdx.has(k)) asmIdx.set(k, new Set()); asmIdx.get(k).add(String(b.c[bm.assembly] || '').trim()); } }
+      const s0 = asmIdx.get(D.pk(r.c.r_proj) + '|' + String(r.c.r_pn || '').trim().toUpperCase());
+      return s0 ? [...s0].filter(Boolean).join(', ') : '';
+    };
+    const virt = [
+      { id: '_rst', name: 'מצב', width: 104, type: 'text', virtual: true, get: (r) => D.RSTATE[D.receiptState(r)].label },
+      { id: '_asm', name: 'מכלול (BOM)', width: 150, type: 'text', virtual: true, get: (r) => asmOf(r) },
+    ];
+    const passQuick = (r) => { const f = S.rcvFilter; if (f === 'all') return true; if (f === 'today') return D.isReceived(r) && String(r.c.r_rdate || '').slice(0, 10) === D.today(); return D.receiptState(r) === f; };
+    const g = new Grid($('#gridArea'), {
+      dataset: 'receipts', label: p ? 'קבלת סחורה ' + p.name : 'קבלת סחורה', rowHeight, wrap: () => S.wrap, onZoom: zoomChanged, cellFont: () => S.view, onSearch: () => renderChips(),
+      filter: (r) => (!p || D.pk(r.c.r_proj) === D.projKey(p)) && passQuick(r),
+      defaults: () => (p ? { r_proj: p.name } : {}),
+      readOnly: (col) => !D.can('receive') || (col.id === 'r_ship' && !D.can('admin')),
+      colLocked: (col) => !D.can('receive') || (col && col.id === 'r_ship' && !D.can('admin')),
+      canAdd: () => D.can('receive'), canDel: () => D.can('receive'), canAdmin: () => D.can('admin'),
+      virtualCols: () => { asmIdx = null; return virt; },
+      decorate: (row, col, val, txt) => {
+        if (col.id === '_rst') { const st = D.receiptState(row); return { cls: 'has-chip', html: `<span class="chip c-${D.RSTATE[st].cls}">${esc(txt)}</span>` }; }
+        if (col.virtual) return { cls: 'virtual' };
+        if (col.id === 'r_ship' && txt) return { cls: 'ship-code', html: `<span class="ship">${esc(txt)}</span>` };
+        if (col.id === 'r_eta' && D.receiptState(row) === 'late') return { cls: 'overdue' };
+        if (col.id === 'r_qty' && D.isReceived(row)) return { cls: 'qs qs-full' };
+        if (!p && col.id === 'r_proj' && txt) { const pc = D.projectColor(txt); if (pc) return { html: `<span class="ptag" style="--pc:${pc}"><i class="pdot"></i>${esc(txt)}</span>` }; }
+        return null;
+      },
+      onStats: (s) => setStatus(statsText(s)),
+      onChange: () => { if (D.afterReceiptsChange()) g.refresh(true); renderTabs(); renderRQuick(); },
+      onFilter: () => renderChips(),
+      emptyHtml: `<div><b>אין עדיין משלוחים${p ? ' ל-' + esc(p.name) : ''}</b><p>לחץ "קליטת משלוח", בחר שורת הזמנה ופצל אותה למשלוחים — לכל משלוח נוצר SHIP CODE אוטומטי. כשהסחורה מגיעה מסמנים "התקבל", והכמות שהתקבלה מתעדכנת בטבלת ההזמנות.</p></div>`,
+    });
+    S.grid = g;
+    bindViewControls(g);
+    applyCaps({ newShip: 'receive', markGot: 'receive', addRow: 'receive', del: 'receive', bulk: 'receive', colsBtn: 'admin' });
+    function renderRQuick() {
+      const el = $('#rquick'); if (!el) return;
+      const st = D.receiptStats(D.receiptsFor(p));
+      const Q = [['all', 'הכול', st.all], ['way', 'בדרך', st.way], ['late', 'באיחור', st.late], ['got', 'התקבלו', st.got], ['today', 'התקבלו היום', st.today]];
+      el.innerHTML = Q.map(([k, l, n]) => `<button type="button" class="qf q-${k}${S.rcvFilter === k ? ' on' : ''}" data-rq="${k}"><span>${l}</span><b>${fmtN(n)}</b></button>`).join('');
+      el.querySelectorAll('[data-rq]').forEach((b) => (b.onclick = () => { S.rcvFilter = b.dataset.rq; g.refresh(); renderRQuick(); }));
+    }
+    renderRQuick();
+    $('#q').addEventListener('input', debounce((e) => g.setSearch(e.target.value), 180));
+    $('#newShip').onclick = () => shipmentDialog(null, p);
+    $('#markGot').onclick = () => {
+      const rows = new Set();
+      for (const g0 of g.ranges) { const n = g.norm(g0); for (let r = n.r1; r <= n.r2; r++) if (g.view[r]) rows.add(g.view[r]); }
+      const todo = [...rows].filter((r) => !D.isReceived(r));
+      if (!todo.length) return UI.toast('סמן קודם את שורות המשלוחים שהגיעו (אפשר כמה יחד עם Shift או Ctrl).', 'info');
+      g.transact((tx) => todo.forEach((r) => { tx.touch(r); r.c.r_recv = true; }));
+      UI.toast(`${fmtN(todo.length)} משלוחים סומנו כהתקבלו`, 'ok');
+    };
+    $('#addRow').onclick = () => { g.appendRows(1); g.focus(); };
+    $('#exp').onclick = () => exportGrid(g, p ? 'קבלת סחורה ' + p.name : 'קבלת סחורה');
+    $('#undo').onclick = () => g.undo(); $('#redo').onclick = () => g.redo();
+    $('#bulk').onclick = () => g.bulkValueDialog(); $('#del').onclick = () => g.deleteSelectedRows();
+    $('#colsBtn').onclick = () => columnsDialog(null, 'receipts');
+    g.focus();
+  }
+
+  /** פיצול שורת הזמנה למשלוחים: בחירת הזמנה → מספר משלוחים, כמויות ותאריכים → SHIP CODE לכל אחד */
+  function shipmentDialog(orderRow, p) {
+    const m = D.mapping();
+    if (!m.order && !m.part) return UI.toast('קודם צריך טבלת הזמנות עם עמודת מספר הזמנה או מק"ט.', 'info');
+    const body = document.createElement('div');
+    body.className = 'ship-dlg';
+    const orders = (p ? D.projectRows(p) : Store.rows('orders'));
+    const shippedOf = (o) => Store.rows('receipts').filter((r) => r.ord === o.id).reduce((a, r) => a + (D.numOf(r.c.r_qty) || 0), 0);
+    let picked = orderRow;
+    const f = (o, k) => (m[k] ? String(o.c[m[k]] ?? '') : '');
+    function drawPick() {
+      body.innerHTML = `
+        <label class="search wide">${icon('search', 15)}<input type="search" data-sq placeholder="מספר הזמנה, מק&quot;ט או ספק…" autofocus></label>
+        <div class="ship-res" data-res></div>`;
+      const q = body.querySelector('[data-sq]'), res = body.querySelector('[data-res]');
+      const run = () => {
+        const t = q.value.trim().toLowerCase();
+        const hits = (t ? orders.filter((o) => [f(o, 'order'), f(o, 'part'), f(o, 'supplier'), f(o, 'desc')].some((x) => x.toLowerCase().includes(t))) : orders.filter((o) => ['open', 'delayed'].includes(D.cat(o)))).slice(0, 40);
+        res.innerHTML = hits.length ? hits.map((o, i) => `<button type="button" class="ship-hit" data-i="${i}"><b>${esc(f(o, 'order') || '—')}${f(o, 'line') ? ' / ' + esc(f(o, 'line')) : ''}</b><span>${esc(f(o, 'part'))} · ${esc(f(o, 'desc')).slice(0, 60)}</span><em>${esc(f(o, 'supplier'))}${f(o, 'qty') ? ' · כמות ' + esc(f(o, 'qty')) : ''}</em></button>`).join('') : '<p class="muted pad">לא נמצאו הזמנות.</p>';
+        res.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { picked = hits[+b.dataset.i]; drawSplit(); }));
+      };
+      q.oninput = debounce(run, 150); run(); setTimeout(() => q.focus(), 60);
+    }
+    function drawSplit() {
+      const o = picked; const ordQty = D.numOf(f(o, 'qty')) || 0; const already = shippedOf(o);
+      const left = Math.max(0, ordQty - already);
+      body.innerHTML = `
+        <div class="ship-ord"><div><b>הזמנה ${esc(f(o, 'order') || '—')}${f(o, 'line') ? ' · שורה ' + esc(f(o, 'line')) : ''}</b><span>${esc(f(o, 'part'))} — ${esc(f(o, 'desc'))}</span><span>${esc(f(o, 'supplier'))}${f(o, 'project') ? ' · ' + esc(f(o, 'project')) : ''}</span></div>
+          <div class="ship-q"><span>בהזמנה</span><b>${fmtN(ordQty)}</b><span>כבר במשלוחים</span><b>${fmtN(already)}</b><span>נותר</span><b class="${left ? '' : 'ok'}">${fmtN(left)}</b></div></div>
+        <div class="ship-n"><span>מספר משלוחים</span><div class="stepper"><button type="button" data-n="-1" aria-label="פחות">−</button><b data-cnt>1</b><button type="button" data-n="1" aria-label="יותר">+</button></div>
+          <button type="button" class="btn btn-ghost" data-even>${icon('wand', 15)}<span>חלוקה שווה של היתרה</span></button></div>
+        <div class="ship-lines" data-lines></div>
+        <p class="form-msg" data-sum></p>
+        ${orderRow ? '' : '<button type="button" class="btn btn-ghost" data-back>← בחירת הזמנה אחרת</button>'}`;
+      let lines = [{ qty: left || '', eta: o.c[m.due] ? String(o.c[m.due]).slice(0, 10) : '', doc: '' }];
+      const L = body.querySelector('[data-lines]'), cnt = body.querySelector('[data-cnt]'), sum = body.querySelector('[data-sum]');
+      const draw = () => {
+        cnt.textContent = lines.length;
+        L.innerHTML = lines.map((l, i) => `<div class="ship-line"><em>${esc(D.nextShipCode(f(o, 'order')).replace(/-\d+$/, '')) + '-' + String(Number((D.nextShipCode(f(o, 'order')).match(/-(\d+)$/) || [0, 1])[1]) + i).padStart(2, '0')}</em>
+          <label><span>כמות</span><input type="number" min="0" step="any" data-k="qty" data-i="${i}" value="${esc(l.qty)}" dir="ltr"></label>
+          <label><span>תאריך הגעה צפוי</span><input type="date" data-k="eta" data-i="${i}" value="${esc(l.eta)}"></label>
+          <label><span>תעודת משלוח</span><input type="text" data-k="doc" data-i="${i}" value="${esc(l.doc)}" dir="ltr"></label></div>`).join('');
+        L.querySelectorAll('input').forEach((inp) => (inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; total(); }));
+        total();
+      };
+      const total = () => { const t = lines.reduce((a, l) => a + (+l.qty || 0), 0); sum.className = 'form-msg' + (ordQty && t + already > ordQty ? ' err' : ''); sum.textContent = `סה"כ במשלוחים: ${fmtN(t)}${ordQty ? ` מתוך יתרה של ${fmtN(left)}` : ''}${ordQty && t + already > ordQty ? ' — יותר מהכמות בהזמנה' : ''}`; };
+      body.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { const n = Math.max(1, Math.min(30, lines.length + +b.dataset.n)); while (lines.length < n) lines.push({ qty: '', eta: lines[lines.length - 1].eta, doc: '' }); lines = lines.slice(0, n); draw(); }));
+      body.querySelector('[data-even]').onclick = () => { const n = lines.length; const base = Math.floor(left / n); let rest = left - base * n; lines.forEach((l) => { l.qty = base + (rest-- > 0 ? 1 : 0); }); draw(); };
+      const back = body.querySelector('[data-back]'); if (back) back.onclick = () => { picked = null; drawPick(); };
+      draw();
+      body._lines = () => lines;
+    }
+    const dlg = UI.modal({ title: 'קליטת משלוח — פיצול הזמנה למשלוחים', body, wide: true, actions: [
+      { label: 'ביטול' },
+      { label: 'יצירת משלוחים', primary: true, icon: 'check', action: () => {
+        if (!picked) { UI.toast('בחר קודם שורת הזמנה.', 'info'); return false; }
+        const lines = (body._lines ? body._lines() : []).filter((l) => +l.qty > 0);
+        if (!lines.length) { UI.toast('הזן כמות לפחות במשלוח אחד.', 'info'); return false; }
+        const made = D.createShipments(picked, lines);
+        UI.toast(`נוצרו ${made.length} משלוחים: ${made.map((r) => r.c.r_ship).join(', ')}`, 'ok', 5000);
+        if (S.route.tab === 'recv' || S.route.sub === 'recv') renderMain(false); else renderTabs();
+      } },
+    ] });
+    if (picked) drawSplit(); else drawPick();
+    return dlg;
+  }
+
+  function renderReceiptsDash(v, p) {
+    const rows = D.receiptsFor(p);
+    if (!rows.length) { v.innerHTML = `<section class="card panel pad"><h2>אין עדיין משלוחים</h2><p class="muted">בלשונית "משלוחים" לוחצים "קליטת משלוח", בוחרים שורת הזמנה ומפצלים אותה למשלוחים. הדשבורד יתמלא מעצמו.</p></section>`; return; }
+    const s = D.receiptStats(rows);
+    const share = s.qtyAll ? s.qtyGot / s.qtyAll : 0;
+    const tiles = [
+      ['all', 'משלוחים', s.all, `${fmtN(s.qtyAll)} יחידות`], ['done', 'התקבלו', s.got, pct(s.all ? s.got / s.all : 0)],
+      ['ordered', 'בדרך', s.way, `${fmtN(s.week)} צפויים השבוע`], ['late', 'באיחור', s.late, pct(s.all ? s.late / s.all : 0)],
+      ['new', 'התקבלו היום', s.today, D.today().split('-').reverse().join('/')],
+    ];
+    const bars = (map) => { const list = [...map.entries()].sort((a, b) => (b[1].way + b[1].late + b[1].got) - (a[1].way + a[1].late + a[1].got)).slice(0, 12); const max = Math.max(1, ...list.map(([, o]) => o.got + o.way + o.late));
+      return `<div class="bars">${list.map(([k, o]) => `<div class="bar-row"><span class="bar-l" title="${esc(k)}">${esc(k)}</span><div class="bar-t"><div class="bar-f" style="width:${((o.got + o.way + o.late) / max) * 100}%">${o.got ? `<span class="c-supplied" style="flex:${o.got}" data-tip="${esc(k)} · התקבלו: ${o.got}"></span>` : ''}${o.way ? `<span class="c-open" style="flex:${o.way}" data-tip="${esc(k)} · בדרך: ${o.way}"></span>` : ''}${o.late ? `<span class="c-delayed" style="flex:${o.late}" data-tip="${esc(k)} · באיחור: ${o.late}"></span>` : ''}</div></div><b class="bar-v">${o.got + o.way + o.late}</b></div>`).join('')}</div>
+        <ul class="legend inline"><li><i class="sw c-supplied"></i><span>התקבלו</span></li><li><i class="sw c-open"></i><span>בדרך</span></li><li><i class="sw c-delayed"></i><span>באיחור</span></li></ul>`; };
+    const late = rows.filter((r) => D.receiptState(r) === 'late').sort((a, b) => String(a.c.r_eta).localeCompare(String(b.c.r_eta))).slice(0, 12);
+    const soon = rows.filter((r) => D.receiptState(r) === 'way' && r.c.r_eta).sort((a, b) => String(a.c.r_eta).localeCompare(String(b.c.r_eta))).slice(0, 12);
+    const list = (arr, empty) => arr.length ? `<ul class="rlist">${arr.map((r) => `<li><span class="ship">${esc(r.c.r_ship)}</span><span class="rl-m">${esc(r.c.r_pn || '')} · ${esc(r.c.r_sup || '')}</span><b>${fmtN(D.numOf(r.c.r_qty) || 0)}</b><em>${esc(Grid.util.fmtDate(String(r.c.r_eta || '')))}</em></li>`).join('')}</ul>` : `<p class="muted pad">${empty}</p>`;
+    v.innerHTML = `
+      ${hero({ color: '#0E7C86', headline: s.late ? `${fmtN(s.late)} משלוחים באיחור` : 'כל המשלוחים בזמן', meta: `${fmtN(s.all)} משלוחים · ${fmtN(s.got)} התקבלו · ${fmtN(s.way)} בדרך`, meter: ['יחידות שהתקבלו', share], rings: [[share, 'var(--st-supplied)', 'יחידות התקבלו'], [s.all ? s.late / s.all : 0, '#FF9B6A', 'באיחור']] })}
+      ${kpiCards(tiles, s.all, false)}
+      <div class="dash-grid">
+        <section class="card panel span2"><header class="ph"><h2>לפי ספק</h2></header>${bars(s.bySup)}</section>
+        ${p ? '' : `<section class="card panel span2"><header class="ph"><h2>לפי פרויקט</h2></header>${bars(s.byProj)}</section>`}
+        <section class="card panel"><header class="ph"><h2>באיחור</h2></header>${list(late, 'אין משלוחים באיחור.')}</section>
+        <section class="card panel"><header class="ph"><h2>מגיעים בקרוב</h2></header>${list(soon, 'אין משלוחים צפויים.')}</section>
+      </div>`;
+    bindCommon(v);
+  }
+
+  function renderReceiptsBom(v, p) {
+    const bp = D.bomReceived(p);
+    if (!bp.asm.size) { v.innerHTML = `<section class="card panel pad"><h2>אין BOM${p ? ' ל-' + esc(p.name) : ''}</h2><p class="muted">ייבא BOM בלשונית BOM, ואחרי שמשלוחים יסומנו "התקבל" יופיע כאן כמה מכל מכלול כבר נמצא במחסן.</p></section>`; return; }
+    const asm = [...bp.asm.entries()].sort((a, b) => (a[1].req ? a[1].got / a[1].req : 1) - (b[1].req ? b[1].got / b[1].req : 1));
+    const tot = asm.reduce((a, [, x]) => ({ req: a.req + x.req, got: a.got + x.got, lines: a.lines + x.lines, full: a.full + x.full }), { req: 0, got: 0, lines: 0, full: 0 });
+    const share = tot.req ? tot.got / tot.req : 0;
+    v.innerHTML = `
+      ${hero({ color: '#27A86E', headline: `${pct(share)} מה-BOM כבר במחסן`, meta: `${fmtN(asm.length)} מכלולים · ${fmtN(tot.full)} מתוך ${fmtN(tot.lines)} מק"טים התקבלו במלואם`, meter: ['יחידות שהתקבלו', share], rings: [[share, 'var(--st-supplied)', 'התקבלו'], [tot.lines ? tot.full / tot.lines : 0, '#8FB3FF', 'מק"טים מלאים']] })}
+      <section class="card panel"><header class="ph"><h2>מכלולים — מה כבר התקבל</h2></header>
+        <div class="rbom">${asm.map(([n, a]) => { const f = a.req ? a.got / a.req : 0; return `<div class="rbom-row"><span class="rb-n" title="${esc(n)}">${esc(n)}</span><div class="rb-bar"><i style="width:${Math.round(f * 100)}%" class="${f >= 1 ? 'full' : f > 0 ? 'part' : ''}"></i></div><b>${pct(f)}</b><span class="muted">${fmtN(a.got)} / ${fmtN(a.req)} יח' · ${fmtN(a.full)}/${fmtN(a.lines)} מק"טים</span></div>`; }).join('')}</div>
+      </section>`;
+  }
+
+  /* ================= ייצוא דשבורדים לאקסל (מעוצב) ================= */
+  function exportDashboard(sub, p) {
+    const u = D.me(); const when = fmtDateTime(Date.now());
+    const subtitle = `מעקב הזמנות רכש · יוצא ${when}${u ? ' ע"י ' + u.first + ' ' + u.last : ''}`;
+    const m = D.mapping();
+    const sheets = [];
+    const pctV = (x) => Math.round(x * 1000) / 1000;
+    const ordersSheet = (rows, title) => {
+      const st = D.stats(rows, S.newDays);
+      const by = new Map();
+      if (m.supplier) for (const r of rows) { const c = D.cat(r); const k = String(r.c[m.supplier] || 'ללא ספק').trim(); const o = by.get(k) || { open: 0, delayed: 0, supplied: 0, closed: 0, cancelled: 0 }; o[c]++; by.set(k, o); }
+      const late = rows.filter((r) => D.cat(r) === 'delayed');
+      const projRows = p ? [] : Store.projects().map((x) => { const s1 = D.stats(D.projectRows(x), S.newDays); const done = s1.supplied + s1.closed; return [x.name, s1.total, s1.open, s1.delayed, s1.supplied, s1.closed, s1.total ? pctV(done / s1.total) : 0]; });
+      sheets.push({ name: 'הזמנות', title, subtitle, blocks: [
+        { title: 'מדדים', header: ['מדד', 'ערך'], rows: [['סה"כ הזמנות', st.total], ['פתוחות', st.open], ['בעיכוב', st.delayed], ['סופקו', st.supplied], ['סגורות', st.closed], ['בוטלו', st.cancelled], ['חדשות (7 ימים)', st.newer]], style: (ri, ci) => (ci === 0 ? 'bold' : ri === 2 ? 'bad' : ri === 3 ? 'good' : null) },
+        ...(projRows.length ? [{ title: 'לפי פרויקט', header: ['פרויקט', 'סה"כ', 'פתוחות', 'בעיכוב', 'סופקו', 'סגורות', 'אחוז השלמה'], rows: projRows, types: ['text', 'number', 'number', 'number', 'number', 'number', 'pct'], style: (ri, ci, v0) => (ci === 3 && v0 ? 'bad' : ci === 6 ? (v0 >= 1 ? 'good' : null) : null) }] : []),
+        ...(by.size ? [{ title: 'לפי ספק', header: ['שם ספק', 'פתוחות', 'בעיכוב', 'סופקו', 'סגורות'], rows: [...by.entries()].sort((a, b) => (b[1].open + b[1].delayed) - (a[1].open + a[1].delayed)).map(([k, o]) => [k, o.open, o.delayed, o.supplied, o.closed]), style: (ri, ci, v0) => (ci === 2 && v0 ? 'bad' : null) }] : []),
+      ] });
+      if (late.length) {
+        const cols = ['order', 'line', 'part', 'desc', 'supplier', 'project', 'qty', 'qtySupplied', 'due', 'status', 'update'].filter((k) => m[k]);
+        const cd = cols.map((k) => Store.columns('orders').find((c) => c.id === m[k])).filter(Boolean);
+        sheets.push({ name: 'הזמנות בעיכוב', title: 'הזמנות בעיכוב', subtitle, header: cd.map((c) => c.name), types: cd.map((c) => (c.type === 'number' || c.type === 'date' ? c.type : 'text')), rows: late.map((r) => cd.map((c) => r.c[c.id] ?? '')), style: (ri, ci) => (cd[ci].id === m.status ? 'bad' : null) });
+      }
+    };
+    const bomSheet = () => {
+      const bp = p ? D.bomProgress(p) : D.bomProgressAll();
+      const groups = p ? [{ name: p.name, assemblies: bp.assemblies || [] }] : bp.groups;
+      const rows = []; const missing = [];
+      for (const gr of groups) for (const a of gr.assemblies || []) { rows.push([gr.name, a.name, a.items.length, a.cnt.done, a.cnt.ordered, a.cnt.late, a.cnt.missing, pctV(a.pct)]); for (const i of a.items) if (i.state !== 'done') missing.push([gr.name, a.name, i.part || '', i.req, isFinite(i.got) ? i.got : 0, D.LINE_STATE[i.state].label]); }
+      if (!rows.length) return;
+      sheets.push({ name: 'BOM מכלולים', title: 'BOM — השלמה לפי מכלול', subtitle, header: ['פרויקט', 'מכלול', 'מק"טים', 'סופקו', 'הוזמנו', 'בעיכוב', 'לא הוזמנו', 'אחוז השלמה'], types: ['text', 'text', 'number', 'number', 'number', 'number', 'number', 'pct'], rows, style: (ri, ci, v0) => (ci === 7 ? (v0 >= 1 ? 'good' : v0 < 0.5 ? 'warn' : null) : ci === 5 && v0 ? 'bad' : ci === 6 && v0 ? 'warn' : null) });
+      if (missing.length) sheets.push({ name: 'BOM חסרים', title: 'מק"טים שעוד לא סופקו', subtitle, header: ['פרויקט', 'מכלול', 'מק"ט', 'נדרש', 'סופק', 'מצב'], rows: missing, style: (ri, ci, v0) => (ci === 5 ? ({ 'בעיכוב': 'bad', 'לא הוזמן': 'warn', 'הוזמן': 'info' }[v0] || null) : null) });
+    };
+    const rcvSheet = () => {
+      const rows = D.receiptsFor(p); if (!rows.length) return;
+      const s0 = D.receiptStats(rows);
+      const map2 = (mp) => [...mp.entries()].map(([k, o]) => [k, o.got + o.way + o.late, o.got, o.way, o.late]);
+      sheets.push({ name: 'קבלת סחורה', title: 'קבלת סחורה — סיכום', subtitle, blocks: [
+        { title: 'מדדים', header: ['מדד', 'ערך'], rows: [['משלוחים', s0.all], ['התקבלו', s0.got], ['בדרך', s0.way], ['באיחור', s0.late], ['צפויים השבוע', s0.week], ['התקבלו היום', s0.today], ['יחידות שהתקבלו', s0.qtyGot], ['יחידות בכל המשלוחים', s0.qtyAll]], style: (ri, ci) => (ci === 0 ? 'bold' : ri === 1 ? 'good' : ri === 3 ? 'bad' : null) },
+        { title: 'לפי ספק', header: ['שם ספק', 'משלוחים', 'התקבלו', 'בדרך', 'באיחור'], rows: map2(s0.bySup), style: (ri, ci, v0) => (ci === 4 && v0 ? 'bad' : ci === 2 && v0 ? 'good' : null) },
+        ...(p ? [] : [{ title: 'לפי פרויקט', header: ['פרויקט', 'משלוחים', 'התקבלו', 'בדרך', 'באיחור'], rows: map2(s0.byProj), style: (ri, ci, v0) => (ci === 4 && v0 ? 'bad' : null) }]),
+      ] });
+      const cols = Store.columns('receipts');
+      sheets.push({ name: 'משלוחים', title: 'כל המשלוחים', subtitle, header: ['מצב', ...cols.map((c) => c.name)], types: ['text', ...cols.map((c) => (['number', 'date', 'check'].includes(c.type) ? c.type : 'text'))],
+        rows: rows.map((r) => [D.RSTATE[D.receiptState(r)].label, ...cols.map((c) => (c.type === 'check' ? (r.c[c.id] === true ? true : '') : r.c[c.id] ?? ''))]),
+        style: (ri, ci, v0) => (ci === 0 ? ({ 'התקבל': 'good', 'באיחור': 'bad', 'בדרך': 'info' }[v0]) : ci === 1 ? 'bold' : null) });
+      const rb = D.bomReceived(p);
+      if (rb.asm.size) sheets.push({ name: 'BOM מול קבלות', title: 'BOM מול קבלות — מה כבר במחסן', subtitle, header: ['מכלול', 'מק"טים', 'מק"טים מלאים', 'יחידות נדרשות', 'יחידות שהתקבלו', 'אחוז'], types: ['text', 'number', 'number', 'number', 'number', 'pct'],
+        rows: [...rb.asm.entries()].map(([n, a]) => [n, a.lines, a.full, a.req, a.got, a.req ? pctV(a.got / a.req) : 0]), style: (ri, ci, v0) => (ci === 5 ? (v0 >= 1 ? 'good' : v0 > 0 ? 'warn' : 'bad') : null) });
+    };
+    let name;
+    if (sub === 'odash') { name = 'דשבורד הזמנות'; ordersSheet(Store.rows('orders'), name); }
+    else if (sub === 'bdash') { name = 'דשבורד BOM'; bomSheet(); }
+    else if (sub === 'rdash' || sub === 'rbom' || sub === 'rbomp') { name = p ? 'קבלת סחורה ' + p.name : 'דשבורד קבלות'; rcvSheet(); }
+    else if (sub === 'dashboard' && p) { name = 'דשבורד ' + p.name; ordersSheet(D.projectRows(p), name); bomSheet(); rcvSheet(); }
+    else { name = 'דשבורד משולב'; ordersSheet(Store.rows('orders'), name); bomSheet(); rcvSheet(); }
+    if (!sheets.length) return UI.toast('אין עדיין נתונים לייצוא בדשבורד הזה.', 'info');
+    download(XlsxLite.writeXlsx(sheets), `${name}-${D.today()}.xlsx`);
+    UI.toast(`הקובץ ירד — ${sheets.length} גיליונות`, 'ok');
   }
 
   /* ================= דשבורד ================= */

@@ -1379,3 +1379,58 @@ body.is-scrolling .grid-mark i { animation-play-state: paused; }
 .hist-row span { font-size: 12.5px; }
 .hist-row em { font-style: normal; font-size: 12.5px; color: var(--accent-2); }
 .hist-act { display: flex; gap: 6px; flex: none; }
+/* תיבת סימון בתא */
+.gc.t-check { justify-content: center !important; }
+.cbx { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; border: 1.6px solid color-mix(in srgb, var(--ink-3) 70%, transparent); background: rgba(255,255,255,.7); color: transparent; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
+.cbx:hover { border-color: var(--accent); transform: scale(1.08); }
+.cbx.on { background: #1E8E5A; border-color: #1E8E5A; color: #fff; animation: cbxPop .28s cubic-bezier(.2,1.6,.4,1); }
+:root[data-theme="dark"] .cbx { background: rgba(255,255,255,.08); }
+:root[data-theme="dark"] .cbx.on { background: #27A86E; border-color: #27A86E; }
+@keyframes cbxPop { 0% { transform: scale(.7); } 100% { transform: none; } }
+
+/* =========================================================
+   קבלת סחורה
+   ========================================================= */
+.ship { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; font: 600 12.5px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .2px; color: #0B5F67; background: rgba(14, 124, 134, .12); border: 1px solid rgba(14, 124, 134, .28); direction: ltr; white-space: nowrap; }
+:root[data-theme="dark"] .ship { color: #8EE3EA; background: rgba(46, 190, 202, .16); border-color: rgba(46, 190, 202, .35); }
+.quick .qf.q-late.on, .quick .qf.q-late:hover b { color: var(--late, #B23D0E); }
+.quick .qf.q-got.on b { color: var(--st-supplied); }
+.view-head .dash-exp { margin-inline-start: auto; }
+.ship-dlg { display: flex; flex-direction: column; gap: 12px; min-height: 300px; }
+.ship-dlg .search.wide { width: 100%; max-width: none; }
+.ship-res { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.ship-hit { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; text-align: right; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--surface) 75%, transparent); cursor: pointer; font: inherit; color: inherit; transition: border-color .15s, background .15s, transform .15s; }
+.ship-hit:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); transform: translateX(-2px); }
+.ship-hit span { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ship-hit em { font-style: normal; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.ship-ord { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border-radius: 14px; background: color-mix(in srgb, #0E7C86 8%, var(--surface)); border: 1px solid color-mix(in srgb, #0E7C86 25%, transparent); }
+.ship-ord > div:first-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ship-ord span { color: var(--ink-2); font-size: 13px; }
+.ship-q { display: grid; grid-template-columns: auto auto; gap: 2px 12px; align-items: center; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.ship-q b { font-size: 15px; color: var(--ink); text-align: left; }
+.ship-q b.ok { color: var(--st-supplied); }
+.ship-n { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.stepper button { width: 36px; height: 34px; border: 0; background: transparent; font-size: 18px; cursor: pointer; color: var(--ink-2); }
+.stepper button:hover { background: var(--surface-3); color: var(--accent-2); }
+.stepper b { min-width: 34px; text-align: center; font-size: 15px; }
+.ship-lines { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow: auto; }
+.ship-line { display: grid; grid-template-columns: 150px 1fr 1fr 1fr; gap: 10px; align-items: end; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--surface) 80%, transparent); animation: toolPop .35s cubic-bezier(.2,1.4,.4,1) both; }
+.ship-line em { font: 600 13px ui-monospace, Consolas, monospace; font-style: normal; color: #0B5F67; direction: ltr; text-align: right; padding-bottom: 9px; }
+.ship-line label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.ship-line input { height: 36px; border-radius: 9px; border: 1px solid var(--line); padding: 0 10px; font: inherit; background: var(--surface); color: var(--ink); }
+.ship-line input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+@media (max-width: 720px) { .ship-line { grid-template-columns: 1fr 1fr; } .ship-ord { flex-direction: column; } }
+.rlist { list-style: none; margin: 0; padding: 0 4px; display: flex; flex-direction: column; gap: 4px; }
+.rlist li { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 10px; }
+.rlist li:hover { background: var(--surface-3); }
+.rlist .rl-m { color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rlist em { font-style: normal; color: var(--ink-3); font-size: 12.5px; }
+.rbom { display: flex; flex-direction: column; gap: 8px; padding: 4px 6px 8px; }
+.rbom-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 52px minmax(150px, auto); gap: 12px; align-items: center; }
+.rb-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-bar { height: 12px; border-radius: 6px; background: var(--track); overflow: hidden; }
+.rb-bar i { display: block; height: 100%; border-radius: 6px; background: var(--st-open); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.rb-bar i.part { background: #E89234; } .rb-bar i.full { background: var(--st-supplied); }
+.rbom-row b { text-align: left; }
+.rbom-row .muted { font-size: 12.5px; }

@@ -302,28 +302,114 @@
   function colRef(i) { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
 
   /** sheets: [{name, header:[...], rows:[[...]], widths:[px]}] */
+  /*
+   * ייצוא לאקסל מעוצב: כותרת וגיליון מימין לשמאל, שורת כותרות כהה, שורות מרווחות בפסים,
+   * גבולות עדינים, תאריכים ומספרים אמיתיים, צבעי מצב, רוחב עמודות לפי התוכן, מסנן והקפאה.
+   * sheet = { name, title?, subtitle?, blocks?: [block], ...block }
+   * block = { title?, header, rows, types?: ['text'|'number'|'date'|'pct'|'check'], widths?, style?: (ri, ci, v) => 'good'|'warn'|'bad'|'purple'|'info'|'bold' }
+   */
+  const XF = { def: 0, head: 1, txt: 2, txtZ: 3, int: 4, intZ: 5, dec: 6, decZ: 7, date: 8, dateZ: 9, pct: 10, pctZ: 11, title: 12, sub: 13,
+    good: 14, warn: 15, bad: 16, purple: 17, info: 18, check: 19, checkZ: 20, block: 21, bold: 22,
+    goodD: 23, warnD: 24, badD: 25, purpleD: 26, infoD: 27 };
+  const STYLES = (() => {
+    const fonts = [
+      '<font><sz val="11"/><color rgb="FF1F2D3D"/><name val="Arial"/><family val="2"/></font>', // 0
+      '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/><family val="2"/></font>', // 1 header
+      '<font><b/><sz val="16"/><color rgb="FF13263B"/><name val="Arial"/><family val="2"/></font>', // 2 title
+      '<font><i/><sz val="10"/><color rgb="FF6B7A8C"/><name val="Arial"/><family val="2"/></font>', // 3 subtitle
+      '<font><b/><sz val="11"/><color rgb="FF156B43"/><name val="Arial"/><family val="2"/></font>', // 4 good
+      '<font><b/><sz val="11"/><color rgb="FF8E4A10"/><name val="Arial"/><family val="2"/></font>', // 5 warn
+      '<font><b/><sz val="11"/><color rgb="FFA3261E"/><name val="Arial"/><family val="2"/></font>', // 6 bad
+      '<font><b/><sz val="11"/><color rgb="FF5B3790"/><name val="Arial"/><family val="2"/></font>', // 7 purple
+      '<font><b/><sz val="11"/><color rgb="FF22449F"/><name val="Arial"/><family val="2"/></font>', // 8 info
+      '<font><b/><sz val="13"/><color rgb="FF1C3550"/><name val="Arial"/><family val="2"/></font>', // 9 block title
+      '<font><b/><sz val="11"/><color rgb="FF1F2D3D"/><name val="Arial"/><family val="2"/></font>', // 10 bold
+    ];
+    const solid = (c) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`;
+    const fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>',
+      solid('1C3550'), solid('F3F6FB'), solid('E3F3EA'), solid('FFF0DD'), solid('FCE3E0'), solid('EEE6FA'), solid('E6EDFC')]; // 2..8
+    const borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>',
+      '<border><left style="thin"><color rgb="FFDCE3EC"/></left><right style="thin"><color rgb="FFDCE3EC"/></right><top style="thin"><color rgb="FFDCE3EC"/></top><bottom style="thin"><color rgb="FFDCE3EC"/></bottom><diagonal/></border>',
+      '<border><left style="thin"><color rgb="FF1C3550"/></left><right style="thin"><color rgb="FF1C3550"/></right><top style="thin"><color rgb="FF1C3550"/></top><bottom style="medium"><color rgb="FF0E1E30"/></bottom><diagonal/></border>'];
+    const al = (h, wrap) => `<alignment horizontal="${h}" vertical="center" readingOrder="2"${wrap ? ' wrapText="1"' : ''}/>`;
+    const x = (font, fill, border, numFmt, align) => `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1">${align}</xf>`;
+    const xfs = [
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+      x(1, 2, 2, 0, al('center', true)), // head
+      x(0, 0, 1, 0, al('right')), x(0, 3, 1, 0, al('right')), // txt
+      x(0, 0, 1, 1, al('center')), x(0, 3, 1, 1, al('center')), // int (בלי פסיקים — מספרי הזמנה/מק"ט)
+      x(0, 0, 1, 4, al('center')), x(0, 3, 1, 4, al('center')), // dec
+      x(0, 0, 1, 164, al('center')), x(0, 3, 1, 164, al('center')), // date
+      x(0, 0, 1, 9, al('center')), x(0, 3, 1, 9, al('center')), // pct
+      x(2, 0, 0, 0, al('right')), x(3, 0, 0, 0, al('right')), // title, sub
+      x(4, 4, 1, 0, al('center')), x(5, 5, 1, 0, al('center')), x(6, 6, 1, 0, al('center')), x(7, 7, 1, 0, al('center')), x(8, 8, 1, 0, al('center')),
+      x(4, 0, 1, 0, al('center')), x(4, 3, 1, 0, al('center')), // check
+      x(9, 0, 0, 0, al('right')), // block title
+      x(10, 0, 1, 0, al('right')), // bold
+      x(4, 4, 1, 164, al('center')), x(5, 5, 1, 164, al('center')), x(6, 6, 1, 164, al('center')), x(7, 7, 1, 164, al('center')), x(8, 8, 1, 164, al('center')), // צבעי מצב לתאריכים
+    ];
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  })();
+  const dateSerial = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? (Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5 : null; };
+  const textW = (v) => { const s = String(v ?? ''); let w = 0; for (const ch of s) w += /[֐-׿]/.test(ch) ? 1.15 : ch.charCodeAt(0) > 255 ? 1.8 : 1; return w; };
+
   function writeXlsx(sheets) {
     const files = {};
     files['[Content_Types].xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`;
     files['_rels/.rels'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-    files['xl/workbook.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name.slice(0, 31).replace(/[\\/?*[\]:]/g, ' '))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`;
+    const used = new Set();
+    const sheetName = (n) => { let b = String(n || 'גיליון').replace(/[\\/?*[\]:]/g, ' ').slice(0, 28).trim() || 'גיליון'; let k = b, i = 2; while (used.has(k)) k = b.slice(0, 25) + ' ' + i++; used.add(k); return k; };
+    const names = sheets.map((s) => sheetName(s.name));
+    files['xl/workbook.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((n, i) => `<sheet name="${esc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`;
     files['xl/_rels/workbook.xml.rels'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
-    files['xl/styles.xml'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1C3550"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0" fillId="0"/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/></cellXfs></styleSheet>`;
-    sheets.forEach((s, si) => {
-      const rowsXml = [];
-      const all = [s.header, ...s.rows];
-      all.forEach((r, ri) => {
-        const cells = r.map((v, ci) => {
-          if (v === '' || v == null) return '';
-          const ref = colRef(ci) + (ri + 1);
-          const st = ri === 0 ? ' s="1"' : '';
-          if (ri > 0 && typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
-          return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
-        }).join('');
-        rowsXml.push(`<row r="${ri + 1}">${cells}</row>`);
+    files['xl/styles.xml'] = STYLES;
+    sheets.forEach((sh, si) => {
+      const blocks = sh.blocks || [sh];
+      const nCols = Math.max(1, ...blocks.map((b) => (b.header || []).length));
+      const widths = new Array(nCols).fill(8);
+      const rowsXml = []; const merges = []; let r = 0; let filterRef = null; let freezeAt = 0;
+      const put = (cells, ht) => { r++; rowsXml.push(`<row r="${r}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${cells.join('')}</row>`); };
+      const cell = (ci, v, xf, kind) => {
+        const ref = colRef(ci) + (r + 1);
+        if (v === '' || v == null) return `<c r="${ref}" s="${xf}"/>`;
+        if (kind === 'n') return `<c r="${ref}" s="${xf}"><v>${v}</v></c>`;
+        return `<c r="${ref}" s="${xf}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
+      };
+      if (sh.title) { put([cell(0, sh.title, XF.title)], 30); merges.push(`A${r}:${colRef(nCols - 1)}${r}`); }
+      if (sh.subtitle) { put([cell(0, sh.subtitle, XF.sub)], 18); merges.push(`A${r}:${colRef(nCols - 1)}${r}`); }
+      if (sh.title || sh.subtitle) put([], 8);
+      blocks.forEach((b, bi) => {
+        const types = b.types || [];
+        if (bi > 0) put([], 12);
+        if (b.title && sh.blocks) { put([cell(0, b.title, XF.block)], 24); }
+        const hRow = r + 1;
+        put((b.header || []).map((h, ci) => { widths[ci] = Math.max(widths[ci], Math.min(40, textW(h) + 4)); return cell(ci, h, XF.head); }), 30);
+        if (bi === 0) { freezeAt = hRow; }
+        (b.rows || []).forEach((row, ri) => {
+          const z = ri % 2 === 1;
+          put(row.map((v, ci) => {
+            const t = types[ci] || (typeof v === 'number' ? 'number' : 'text');
+            const st = b.style ? b.style(ri, ci, v) : null;
+            if (v !== '' && v != null) widths[ci] = Math.max(widths[ci], Math.min(60, textW(t === 'date' ? '00/00/0000' : t === 'number' && typeof v === 'number' ? v.toLocaleString('en-US') : v) + 3));
+            if (st && XF[st] != null) {
+              if (t === 'date' && XF[st + 'D'] != null) { const d = dateSerial(v); if (d != null) return cell(ci, d, XF[st + 'D'], 'n'); }
+              if (typeof v === 'number') return cell(ci, v, XF[st], 'n');
+              return cell(ci, v, XF[st]);
+            }
+            if (t === 'check') return cell(ci, v === true || v === 'V' || v === 'true' ? '✔' : '', z ? XF.checkZ : XF.check);
+            if (t === 'date') { const d = dateSerial(v); return d != null ? cell(ci, d, z ? XF.dateZ : XF.date, 'n') : cell(ci, v, z ? XF.txtZ : XF.txt); }
+            if (t === 'pct' && typeof v === 'number') return cell(ci, v, z ? XF.pctZ : XF.pct, 'n');
+            if (typeof v === 'number' && isFinite(v)) return cell(ci, v, Number.isInteger(v) ? (z ? XF.intZ : XF.int) : (z ? XF.decZ : XF.dec), 'n');
+            return cell(ci, v, z ? XF.txtZ : XF.txt);
+          }), 22);
+        });
+        if (bi === 0 && (b.rows || []).length) filterRef = `A${hRow}:${colRef(Math.max(0, (b.header || []).length - 1))}${r}`;
       });
-      const cols = (s.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(6, Math.round(w / 7))}" customWidth="1"/>`).join('');
-      files[`xl/worksheets/sheet${si + 1}.xml`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rowsXml.join('')}</sheetData><autoFilter ref="A1:${colRef(Math.max(0, s.header.length - 1))}${all.length}"/></worksheet>`;
+      (sh.widths || []).forEach((w, i) => { if (w && i < nCols) widths[i] = Math.max(widths[i], Math.min(60, Math.round(w / 7))); });
+      const single = !sh.blocks;
+      const pane = single && freezeAt ? `<pane ySplit="${freezeAt}" topLeftCell="A${freezeAt + 1}" activePane="bottomLeft" state="frozen"/>` : '';
+      const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.round(w + 2)}" customWidth="1"/>`).join('');
+      files[`xl/worksheets/sheet${si + 1}.xml`] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView rightToLeft="1" showGridLines="0" workbookViewId="0" zoomScale="100">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="20"/><cols>${cols}</cols><sheetData>${rowsXml.join('')}</sheetData>${single && filterRef ? `<autoFilter ref="${filterRef}"/>` : ''}${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
     });
     return zip(files);
   }

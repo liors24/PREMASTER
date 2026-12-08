@@ -66,6 +66,18 @@
       { id: 'b_qty', name: 'כמות נדרשת', width: 110, type: 'number', order: 3, updatedAt: t },
     ];
   }
+  /** קבלת סחורה: כל שורה היא משלוח (מנה) של שורת הזמנה, עם SHIP CODE משלה */
+  function defaultReceiptColumns() {
+    const C = (id, name, type, width, order) => ({ id, name, type, width, order, updatedAt: 1 });
+    return [
+      C('r_ship', 'SHIP CODE', 'text', 150, 0), C('r_recv', 'התקבל', 'check', 96, 1), C('r_po', "מס' הזמנה", 'text', 120, 2),
+      C('r_line', 'שורה', 'text', 76, 3), C('r_pn', 'מק"ט', 'text', 150, 4), C('r_desc', 'תיאור', 'text', 220, 5),
+      C('r_sup', 'שם ספק', 'text', 170, 6), C('r_proj', 'פרויקט', 'text', 110, 7), C('r_ordqty', 'כמות בהזמנה', 'number', 100, 8),
+      C('r_qty', 'כמות במשלוח', 'number', 100, 9), C('r_eta', 'תאריך הגעה צפוי', 'date', 130, 10), C('r_doc', 'תעודת משלוח', 'text', 130, 11),
+      C('r_rdate', 'תאריך קבלה', 'date', 120, 12), C('r_rby', 'נקלט ע"י', 'text', 130, 13), C('r_loc', 'מיקום במחסן', 'text', 120, 14),
+      C('r_note', 'הערות', 'text', 220, 15),
+    ];
+  }
   function emptyDb() {
     return {
       schema: 1,
@@ -74,6 +86,7 @@
       datasets: {
         orders: { columns: [], rows: [] },
         bom: { columns: defaultBomColumns(), rows: [] },
+        receipts: { columns: defaultReceiptColumns(), rows: [] },
       },
       settings: { mapping: {}, statusMap: {}, bomMapping: { project: 'b_proj', assembly: 'b_asm', part: 'b_pn', desc: 'b_desc', qty: 'b_qty' }, updatedAt: 0 },
     };
@@ -758,6 +771,7 @@
     /* ---------- כניסה מכל מכשיר ---------- */
     siteRepo,
     fetchAccess,
+    receiptDefaults: defaultReceiptColumns,
     get isFolder() { return !!(state.cfg && state.cfg.mode === 'folder'); },
     get folderName() { return dirHandle ? dirHandle.name : ''; },
     /** בחירת תיקייה (פעם ראשונה / החלפה) או אישור גישה מחדש — חייב לבוא מלחיצה של המשתמש */
