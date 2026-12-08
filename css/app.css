@@ -1434,3 +1434,5 @@ body.is-scrolling .grid-mark i { animation-play-state: paused; }
 .rb-bar i.part { background: #E89234; } .rb-bar i.full { background: var(--st-supplied); }
 .rbom-row b { text-align: left; }
 .rbom-row .muted { font-size: 12.5px; }
+.note.warn { background: color-mix(in srgb, #E89234 12%, transparent); border-color: color-mix(in srgb, #E89234 40%, transparent); color: #8E4A10; }
+:root[data-theme="dark"] .note.warn { color: #FBD3A6; }

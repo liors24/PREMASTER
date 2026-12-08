@@ -108,7 +108,7 @@
     onp(0.15, 'מפענח טקסטים');
     if (ssText) {
       // פענוח מהיר בביטויים רגולריים — מהיר פי כמה מ-DOM בקבצים גדולים
-      const siRe = /<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>|<(?:\w+:)?si\/>/g;
+      const siRe = /<(?:\w+:)?si(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?si>|<(?:\w+:)?si\s*\/>/g;
       let m;
       while ((m = siRe.exec(ssText))) {
         shared.push(m[1] ? textOf(m[1]) : '');
@@ -117,7 +117,7 @@
     }
 
     // זיהוי תאי תאריך לפי סגנון
-    const dateStyles = new Set();
+    const dateStyles = new Set(); const padStyles = new Map(); const textStyles = new Set();
     const stText = await zip.text(relByType.styles ? resolve(relByType.styles) : baseDir + 'styles.xml');
     if (stText) {
       const st = xml(stText);
@@ -129,6 +129,8 @@
           const id = +xf.getAttribute('numFmtId');
           const code = (custom[id] || '').replace(/"[^"]*"|\[[^\]]*\]/g, '');
           if (DATE_IDS.has(id) || (custom[id] && /[dy]/i.test(code) && !/^[#0.,%]+$/.test(code))) dateStyles.add(i);
+          else if (/^0{2,}$/.test(code.trim())) padStyles.set(i, code.trim().length); // מק"ט עם אפסים מובילים (00123)
+          else if (id === 49) textStyles.add(i);
         });
       }
     }
@@ -148,7 +150,7 @@
       const rows = [];
       const rowRe = /<(?:\w+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g;
       const cellRe = /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
-      let rm, rowCount = 0;
+      let rm, rowCount = 0, noCache = 0;
       while ((rm = rowRe.exec(text))) {
         const rAttr = /\br="(\d+)"/.exec(rm[1]);
         const ri = (rAttr ? +rAttr[1] : rowCount + 1) - 1;
@@ -164,7 +166,7 @@
             const t = (/\bt="(\w+)"/.exec(at) || [])[1];
             const st = (/\bs="(\d+)"/.exec(at) || [])[1];
             const inner = cm[2] || '';
-            const vm = /<(?:\w+:)?v>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inner);
+            const vm = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inner);
             let v = vm ? unesc(vm[1]) : '';
             if (t === 's') v = shared[+v] ?? '';
             else if (t === 'inlineStr') v = textOf(inner);
@@ -172,8 +174,11 @@
             else if (t !== 'str' && t !== 'e' && v !== '') {
               const num = +v;
               if (st != null && dateStyles.has(+st) && num > 0 && num < 2958466) v = serialToISO(num);
+              else if (st != null && padStyles.has(+st) && Number.isInteger(num)) v = String(num).padStart(padStyles.get(+st), '0');
+              else if (st != null && textStyles.has(+st)) v = String(v);
               else if (!isNaN(num)) v = Math.round(num * 1e9) / 1e9;
             }
+            if ((!vm || vm[1] === '') && /<(?:\w+:)?f[\s>/]/.test(inner) && t !== 'inlineStr') noCache++;
             arr[ci] = v;
             ci++;
           }
@@ -184,7 +189,132 @@
       }
       onp(base + span, `קורא גיליון "${s.getAttribute('name')}"`, `${rowCount.toLocaleString('en-US')} שורות`);
       for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
-      sheets.push({ name: s.getAttribute('name'), rows });
+      // תאים ממוזגים באזור הכותרות: הערך מועתק לכל התאים שבמיזוג (כותרות קבוצה)
+      const mRe = /<(?:\w+:)?mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g; let mm;
+      while ((mm = mRe.exec(text))) {
+        const c1 = colIndex(mm[1]), r1 = +mm[2] - 1, c2 = colIndex(mm[3]), r2 = Math.min(+mm[4] - 1, 30);
+        if (r1 > 30) continue;
+        const v = (rows[r1] || [])[c1]; if (v === '' || v == null) continue;
+        for (let r = r1; r <= r2; r++) { rows[r] ||= []; for (let c = c1; c <= c2; c++) { if (rows[r][c] === '' || rows[r][c] == null) rows[r][c] = v; } for (let k = 0; k < rows[r].length; k++) if (rows[r][k] === undefined) rows[r][k] = ''; }
+      }
+      sheets.push({ name: s.getAttribute('name'), rows, noCache });
+    }
+    return sheets;
+  }
+
+  /* ---------------- XLS (Excel 97-2003, BIFF8) read — בלי ספריות ובלי אינטרנט ---------------- */
+  function cfbStream(buf, names) {
+    const dv = new DataView(buf); const u8 = new Uint8Array(buf);
+    if (dv.getUint32(0, true) !== 0xe011cfd0) throw new Error('NOT_CFB');
+    const secSize = 1 << dv.getUint16(30, true), miniSize = 1 << dv.getUint16(32, true);
+    const nFat = dv.getUint32(44, true), dirStart = dv.getUint32(48, true), cutoff = dv.getUint32(56, true);
+    const miniFatStart = dv.getUint32(60, true), difatStart = dv.getUint32(68, true);
+    const secOff = (s) => (s + 1) * secSize;
+    const fatSecs = [];
+    for (let i = 0; i < 109 && fatSecs.length < nFat; i++) { const s = dv.getUint32(76 + i * 4, true); if (s < 0xfffffffa) fatSecs.push(s); }
+    let d = difatStart, guard = 0;
+    while (d < 0xfffffffa && fatSecs.length < nFat && guard++ < 1e5) { const o = secOff(d); const per = secSize / 4 - 1; for (let i = 0; i < per && fatSecs.length < nFat; i++) { const s = dv.getUint32(o + i * 4, true); if (s < 0xfffffffa) fatSecs.push(s); } d = dv.getUint32(o + per * 4, true); }
+    const fat = new Uint32Array(fatSecs.length * secSize / 4);
+    fatSecs.forEach((s, i) => { const o = secOff(s); for (let k = 0; k < secSize / 4; k++) fat[i * secSize / 4 + k] = dv.getUint32(o + k * 4, true); });
+    const chain = (start, table) => { const out = []; let s = start, g = 0; while (s < 0xfffffffa && g++ < 5e6) { out.push(s); s = table[s]; } return out; };
+    const readChain = (start, size) => { const secs = chain(start, fat); const out = new Uint8Array(secs.length * secSize); secs.forEach((s, i) => out.set(u8.subarray(secOff(s), secOff(s) + secSize), i * secSize)); return size != null ? out.subarray(0, size) : out; };
+    const dir = readChain(dirStart);
+    const ddv = new DataView(dir.buffer, dir.byteOffset, dir.byteLength);
+    const entries = [];
+    for (let o = 0; o + 128 <= dir.length; o += 128) {
+      const nl = ddv.getUint16(o + 64, true); if (!nl) { entries.push(null); continue; }
+      let name = ''; for (let k = 0; k < nl / 2 - 1; k++) name += String.fromCharCode(ddv.getUint16(o + k * 2, true));
+      entries.push({ name, type: dir[o + 66], start: ddv.getUint32(o + 116, true), size: ddv.getUint32(o + 120, true) });
+    }
+    const root = entries[0];
+    const e = entries.find((x) => x && x.type === 2 && names.includes(x.name));
+    if (!e) return null;
+    if (e.size >= cutoff) return readChain(e.start, e.size);
+    // זרם קטן — מתוך ה-mini stream
+    const mini = readChain(root.start, root.size);
+    const mfRaw = readChain(miniFatStart); const mf = new Uint32Array(mfRaw.length / 4); const mdv = new DataView(mfRaw.buffer, mfRaw.byteOffset, mfRaw.byteLength);
+    for (let i = 0; i < mf.length; i++) mf[i] = mdv.getUint32(i * 4, true);
+    const secs = chain(e.start, mf); const out = new Uint8Array(secs.length * miniSize);
+    secs.forEach((s, i) => out.set(mini.subarray(s * miniSize, (s + 1) * miniSize), i * miniSize));
+    return out.subarray(0, e.size);
+  }
+  function readXls(buf) {
+    const wb = cfbStream(buf, ['Workbook', 'Book']);
+    if (!wb) throw new Error('NOT_XLS');
+    const dv = new DataView(wb.buffer, wb.byteOffset, wb.byteLength);
+    const recs = []; // [type, start, len]
+    for (let p = 0; p + 4 <= wb.length;) { const t = dv.getUint16(p, true), l = dv.getUint16(p + 2, true); recs.push([t, p + 4, l]); p += 4 + l; }
+    const dec16 = new TextDecoder('utf-16le'); const decL1 = new TextDecoder('latin1');
+    const chars = (off, n, wide) => (wide ? dec16.decode(wb.subarray(off, off + n * 2)) : decL1.decode(wb.subarray(off, off + n)));
+    const ushort = (o) => dv.getUint16(o, true);
+    // מחרוזת BIFF8 בתוך רשומה אחת (LABEL, FORMAT, STRING)
+    const xlStr = (o, cchBytes) => { const cch = cchBytes === 1 ? wb[o] : ushort(o); o += cchBytes; const fl = wb[o++]; if (fl & 8) o += 2; if (fl & 4) o += 4; return chars(o, cch, fl & 1); };
+    const sheets = []; const sst = []; const fmts = {}; const xfFmt = []; let date1904 = false;
+    // רשומות SST + CONTINUE: קורא שחוצה גבולות רשומות
+    function readSST(i) {
+      const segs = [[recs[i][1], recs[i][2]]];
+      for (let j = i + 1; j < recs.length && recs[j][0] === 0x003c; j++) segs.push([recs[j][1], recs[j][2]]);
+      let si = 0, off = segs[0][0] + 8, end = segs[0][0] + segs[0][1];
+      const next = () => { si++; if (si >= segs.length) return false; off = segs[si][0]; end = off + segs[si][1]; return true; };
+      const need = () => { while (off >= end) if (!next()) return false; return true; };
+      const u8r = () => { need(); return wb[off++]; };
+      const u16r = () => u8r() | (u8r() << 8);
+      const u32r = () => (u16r() | (u16r() << 16)) >>> 0;
+      const total = dv.getUint32(segs[0][0] + 4, true);
+      for (let k = 0; k < total; k++) {
+        if (!need()) break;
+        const cch = u16r(); let fl = u8r(); let runs = 0, ext = 0;
+        if (fl & 8) runs = u16r(); if (fl & 4) ext = u32r();
+        let s = '', left = cch;
+        while (left > 0) {
+          if (off >= end) { if (!next()) break; fl = (fl & ~1) | (wb[off++] & 1); } // כל CONTINUE מתחיל בדגל רוחב
+          const avail = fl & 1 ? Math.floor((end - off) / 2) : end - off; const n = Math.min(left, avail);
+          s += chars(off, n, fl & 1); off += n * (fl & 1 ? 2 : 1); left -= n;
+        }
+        let skip = runs * 4 + ext; while (skip > 0) { if (off >= end && !next()) break; const n = Math.min(skip, end - off); off += n; skip -= n; }
+        sst.push(s);
+      }
+    }
+    const boundsheets = [];
+    for (let i = 0; i < recs.length; i++) {
+      const [t, o, l] = recs[i];
+      if (t === 0x0085) { const pos = dv.getUint32(o, true); const kind = wb[o + 5]; boundsheets.push({ pos, kind, hidden: wb[o + 4], name: xlStr(o + 6, 1) }); }
+      else if (t === 0x00fc) readSST(i);
+      else if (t === 0x041e) fmts[ushort(o)] = xlStr(o + 2, 2);
+      else if (t === 0x00e0) xfFmt.push(ushort(o + 2));
+      else if (t === 0x0022) date1904 = ushort(o) === 1;
+      else if (t === 0x000a) break; // סוף ה-globals
+    }
+    const isDateXf = (ix) => { const id = xfFmt[ix]; if (id == null) return false; if (DATE_IDS.has(id)) return true; const code = (fmts[id] || '').replace(/"[^"]*"|\[[^\]]*\]/g, ''); return !!fmts[id] && /[dy]/i.test(code) && !/^[#0.,%]+$/.test(code); };
+    const padXf = (ix) => { const c = (fmts[xfFmt[ix]] || '').trim(); return /^0{2,}$/.test(c) ? c.length : 0; };
+    const numVal = (v, ix) => { if (isDateXf(ix) && v > 0 && v < 2958466) return serialToISO(v + (date1904 ? 1462 : 0)); const pl = padXf(ix); if (pl && Number.isInteger(v)) return String(v).padStart(pl, '0'); return Math.round(v * 1e9) / 1e9; };
+    const rk = (x) => { let v; if (x & 2) v = x >> 2; else { const b = new DataView(new ArrayBuffer(8)); b.setUint32(4, x & 0xfffffffc, true); v = b.getFloat64(0, true); } return x & 1 ? v / 100 : v; };
+    const byPos = new Map(recs.map((r, i) => [r[1] - 4, i]));
+    for (const bs of boundsheets) {
+      if (bs.kind !== 0) continue; // רק גיליונות עבודה
+      let i = byPos.get(bs.pos); if (i == null) continue;
+      const rows = [];
+      const set = (r, c, v) => { (rows[r] ||= [])[c] = v; };
+      let pendingStr = null; const merges = [];
+      for (i = i + 1; i < recs.length; i++) {
+        const [t, o] = recs[i];
+        if (t === 0x000a) break;
+        if (t === 0x00fd) set(ushort(o), ushort(o + 2), sst[dv.getUint32(o + 6, true)] ?? '');
+        else if (t === 0x0203) set(ushort(o), ushort(o + 2), numVal(dv.getFloat64(o + 6, true), ushort(o + 4)));
+        else if (t === 0x027e) set(ushort(o), ushort(o + 2), numVal(rk(dv.getInt32(o + 6, true)), ushort(o + 4)));
+        else if (t === 0x00bd) { const r = ushort(o), c1 = ushort(o + 2), l = recs[i][2]; const c2 = ushort(o + l - 2); for (let c = c1, q = o + 4; c <= c2; c++, q += 6) set(r, c, numVal(rk(dv.getInt32(q + 2, true)), ushort(q))); }
+        else if (t === 0x0204 || t === 0x00d6) set(ushort(o), ushort(o + 2), xlStr(o + 6, 2));
+        else if (t === 0x0205) { const v = wb[o + 6], err = wb[o + 7]; set(ushort(o), ushort(o + 2), err ? '' : v ? 'TRUE' : 'FALSE'); }
+        else if (t === 0x0006) {
+          const r = ushort(o), c = ushort(o + 2), ix = ushort(o + 4);
+          if (ushort(o + 12) === 0xffff) { const k = wb[o + 6]; if (k === 0) pendingStr = [r, c]; else if (k === 1) set(r, c, wb[o + 8] ? 'TRUE' : 'FALSE'); else set(r, c, ''); }
+          else set(r, c, numVal(dv.getFloat64(o + 6, true), ix));
+        } else if (t === 0x0207 && pendingStr) { set(pendingStr[0], pendingStr[1], xlStr(o, 2)); pendingStr = null; }
+        else if (t === 0x00e5) { const n = ushort(o); for (let k = 0; k < n; k++) { const q = o + 2 + k * 8; merges.push([ushort(q), ushort(q + 2), ushort(q + 4), ushort(q + 6)]); } }
+      }
+      for (const [r1, r2, c1, c2] of merges) { if (r1 > 30) continue; const v = (rows[r1] || [])[c1]; if (v === '' || v == null) continue; for (let r = r1; r <= Math.min(r2, 30); r++) for (let c = c1; c <= c2; c++) { rows[r] ||= []; if (rows[r][c] === '' || rows[r][c] == null) rows[r][c] = v; } }
+      for (let r = 0; r < rows.length; r++) { const a = rows[r] || []; for (let k = 0; k < a.length; k++) if (a[k] === undefined) a[k] = ''; rows[r] = a; }
+      sheets.push({ name: bs.name, rows });
     }
     return sheets;
   }
@@ -259,7 +389,14 @@
     if (!u8.length) throw new Error('הקובץ ריק.');
     const isZip = u8[0] === 0x50 && u8[1] === 0x4b;
     const isCFB = u8[0] === 0xd0 && u8[1] === 0xcf && u8[2] === 0x11 && u8[3] === 0xe0;
-    if (isCFB && /\.xls[xmb]$/.test(name)) throw new Error(ENCRYPTED); // xlsx עטוף בהצפנה
+    if (isCFB) {
+      // קובץ אקסל ישן (xls) — קריאה מקומית. קובץ xlsx בתוך מעטפת כזו = מוצפן/מוגן
+      let wbStream = null; try { wbStream = cfbStream(buf, ['Workbook', 'Book']); } catch { /* */ }
+      if (!wbStream) throw new Error(ENCRYPTED);
+      onp(0.3, 'קורא קובץ אקסל ישן (xls)');
+      try { const out = readXls(buf); if (out.some((sh) => sh.rows.some((r) => r && r.some((v) => v !== '' && v != null)))) { onp(1, 'הקובץ נקרא'); return out; } }
+      catch (e) { console.warn('xls reader failed, trying SheetJS', e); }
+    }
     if (isZip && typeof DecompressionStream !== 'undefined') {
       try {
         const out = await readXlsx(buf, (f, st, d) => onp(0.15 + f * 0.85, st, d));

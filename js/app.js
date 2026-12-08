@@ -1118,10 +1118,31 @@
    * (Array.from ולא map — כדי שתאים ריקים לא ייצרו "חורים" במערך)
    */
   function headersOf(sh, hr) {
-    const head = sh.rows[hr] || [];
+    const head = sh.rows[hr] || []; const above = hr > 0 ? sh.rows[hr - 1] || [] : [];
     let width = head.length;
-    for (let r = hr + 1; r < Math.min(sh.rows.length, hr + 200); r++) width = Math.max(width, (sh.rows[r] || []).length);
-    return Array.from({ length: width }, (_, i) => String(head[i] ?? '').trim() || `עמודה ${i + 1}`);
+    for (let r = hr + 1; r < sh.rows.length; r++) { const row = sh.rows[r]; if (row && row.length > width) { for (let k = row.length - 1; k >= width; k--) if (row[k] !== '' && row[k] != null) { width = k + 1; break; } } }
+    const out = Array.from({ length: width }, (_, i) => String(head[i] ?? '').replace(/\s+/g, ' ').trim() || `עמודה ${i + 1}`);
+    // כותרות כפולות: קודם מנסים להוסיף את כותרת הקבוצה מהשורה שמעל, ואם עדיין כפול — מספור. כך אף עמודה לא נדרסת
+    const count = new Map(); out.forEach((h) => count.set(D.norm(h), (count.get(D.norm(h)) || 0) + 1));
+    const seen = new Map();
+    return out.map((h, i) => {
+      let name = h;
+      if (count.get(D.norm(h)) > 1) { const g = String(above[i] ?? '').trim(); if (g && D.norm(g) !== D.norm(h)) name = `${g} - ${h}`; }
+      const k = D.norm(name); const n = (seen.get(k) || 0) + 1; seen.set(k, n);
+      return n > 1 ? `${name} (${n})` : name;
+    });
+  }
+  /** איחוד כל הגיליונות לטבלה אחת: כל גיליון עם שורת הכותרות שלו, עמודות לפי שם, ועמודת "גיליון" */
+  function combineSheets(sheets) {
+    const names = []; const idx = new Map(); const out = [];
+    const colOf = (h) => { const k = D.norm(h); if (!idx.has(k)) { idx.set(k, names.length); names.push(h); } return idx.get(k); };
+    const gcol = colOf('גיליון');
+    for (const sh of sheets) {
+      const hr = detectHeader(sh.rows); const hs = headersOf(sh, hr); const map = hs.map(colOf);
+      for (const r of sh.rows.slice(hr + 1)) { if (!r || !r.some((v) => v !== '' && v != null)) continue; const row = []; row[gcol] = sh.name; r.forEach((v, i) => { if (map[i] != null) row[map[i]] = v; }); out.push(row); }
+    }
+    const rows = [names, ...out.map((r) => Array.from({ length: names.length }, (_, i) => r[i] ?? ''))];
+    return { name: 'כל הגיליונות יחד', rows, combined: true };
   }
   /**
    * שורת הכותרות: השורה הראשונה (מתוך 20) שכל התאים בה טקסט, בלי כפילויות,
@@ -1135,9 +1156,10 @@
     for (let i = 0; i < N; i++) {
       const vals = (rows[i] || []).filter((v) => v !== '' && v != null);
       if (vals.length < Math.max(2, Math.ceil(width * 0.6))) continue;
-      const allText = vals.every((v) => typeof v === 'string' && !/^\d{4}-\d{2}-\d{2}$/.test(v) && isNaN(+v));
-      const unique = new Set(vals.map((v) => D.norm(v))).size === vals.length;
-      if (allText && unique) return i;
+      const textN = vals.filter((v) => typeof v === 'string' && !/^\d{4}-\d{2}-\d{2}$/.test(v) && isNaN(+v)).length;
+      const uniqueN = new Set(vals.map((v) => D.norm(v))).size;
+      // כמעט כולן טקסט, וכמעט בלי כפילויות (כותרת כפולה או מספרית אחת לא פוסלת את השורה)
+      if (textN >= vals.length * 0.9 && uniqueN >= vals.length * 0.8) return i;
     }
     let best = 0, bestN = -1;
     for (let i = 0; i < N; i++) { const n = (rows[i] || []).filter((v) => typeof v === 'string' && v.trim()).length; if (n > bestN) { bestN = n; best = i; } }
@@ -1147,7 +1169,8 @@
   function importDialog(ds, p, fname, sheets) {
     const isBom = ds === 'bom';
     // ברירת מחדל: הגיליון עם הכי הרבה נתונים
-    let si = sheets.reduce((bi, sh, i) => (sh.rows.length > sheets[bi].rows.length ? i : bi), 0);
+    if (sheets.length > 1) sheets = [...sheets, combineSheets(sheets)];
+    let si = sheets.reduce((bi, sh, i) => (!sh.combined && sh.rows.length > sheets[bi].rows.length ? i : bi), 0);
     const body = document.createElement('div');
     body.className = 'import-dlg';
     const existing = Store.rows('orders').length;
@@ -1162,7 +1185,8 @@
       const newHeaders = headers.filter((h) => !known.has(D.norm(h)));
       const bomGuess = D.autoMap(headers.map((h, i) => ({ id: String(i), name: h })), D.BOM_ROLES);
       body.innerHTML = `
-        <div class="imp-file">${icon('table', 18)}<b>${esc(fname)}</b><span class="muted">${fmtN(data.length)} שורות נתונים</span></div>
+        <div class="imp-file">${icon('table', 18)}<b>${esc(fname)}</b><span class="muted">${fmtN(data.length)} שורות נתונים · ${fmtN(headers.length)} עמודות</span></div>
+        ${sh.noCache ? `<p class="note warn">${icon('alert', 14)} ב-${fmtN(sh.noCache)} תאים יש נוסחה בלי ערך שמור, ולכן הם ייכנסו ריקים. פתח את הקובץ באקסל, שמור אותו פעם אחת (כדי שהערכים יחושבו) וייבא שוב.</p>` : ''}
         <div class="grid3">
           <label class="field"><span>גיליון</span><select data-sheet>${sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
           <label class="field"><span>שורת הכותרות</span><select data-hr>${sh.rows.slice(0, 20).map((r, i) => `<option value="${i}" ${i === hr ? 'selected' : ''}>שורה ${i + 1}: ${esc((r || []).filter((v) => v !== '' && v != null).slice(0, 3).join(' | ').slice(0, 50))}</option>`).join('')}</select></label>
