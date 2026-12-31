@@ -187,54 +187,181 @@
   D.receiptState = (r) => (D.isReceived(r) ? 'got' : r.c.r_eta && String(r.c.r_eta).slice(0, 10) < D.today() ? 'late' : 'way');
   D.receiptsFor = (p) => { const rows = Store.rows('receipts'); if (!p) return rows; const k = projKey(p); return rows.filter((r) => pk(r.c.r_proj) === k); };
   /** SHIP CODE: מספר ההזמנה + מספר מנה רץ (4500123-01, ‎-02 …). בלי מספר הזמנה: SH-תאריך-מספר */
-  D.nextShipCode = (po) => {
-    const base = String(po || '').trim() || 'SH-' + D.today().slice(2).replace(/-/g, '');
-    const re = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-(\\d+)$');
-    let max = 0;
-    for (const r of Store.db.datasets.receipts.rows) { const m = re.exec(String(r.c.r_ship || '')); if (m) max = Math.max(max, +m[1]); }
-    return base + '-' + String(max + 1).padStart(2, '0');
+  /* ---------- SHIP CODE: SUPPLIER-PO-PART-FROM-TO-LINE  (למשל SID-6416-8250-09-16-L3) ---------- */
+  D.supplierCode = (name) => {
+    const n = String(name || '').trim(); if (!n) return 'XXX';
+    const row = (Store.db.datasets.suppliers ? Store.rows('suppliers') : []).find((r) => norm(r.c.s_name) === norm(n));
+    if (row && String(row.c.s_code || '').trim()) return String(row.c.s_code).trim().toUpperCase();
+    const latin = n.toUpperCase().replace(/[^A-Z]/g, '');
+    if (latin.length >= 3) return latin.slice(0, 3);
+    return n.replace(/[\s"'.,\-]/g, '').slice(0, 3).toUpperCase();
   };
-  /** פיצול שורת הזמנה למשלוחים: batches = [{qty, eta, doc}] */
-  D.createShipments = (order, batches) => {
-    const m = D.mapping(); const ds = Store.db.datasets.receipts;
-    const u = D.me();
-    let o = ds.rows.reduce((a, r) => Math.max(a, r.o || 0), 0);
-    const pick = (k) => (m[k] ? order.c[m[k]] ?? '' : '');
-    const created = [];
-    for (const b of batches) {
-      const code = D.nextShipCode(pick('order'));
-      const row = { id: Store.uid(), o: ++o, createdAt: Store.now(), createdBy: u ? u.id : '', ord: order.id, c: {
-        r_ship: code, r_po: pick('order'), r_line: pick('line'), r_pn: pick('part'), r_desc: pick('desc'), r_sup: pick('supplier'), r_proj: pick('project'),
-        r_ordqty: D.numOf(pick('qty')) ?? '', r_qty: b.qty === '' || b.qty == null ? '' : +b.qty, r_eta: b.eta || '', r_doc: b.doc || '', r_recv: '', r_note: b.note || '' } };
-      Store.touch(row); ds.rows.push(row); created.push(row);
+  /** ארבע הספרות האחרונות: של רצף הספרות הראשון (0948321110/NIT → 1110), אחרת 4 התווים האחרונים */
+  D.last4 = (v) => { const s0 = String(v ?? '').trim(); const m = /\d{4,}/.exec(s0); if (m) return m[0].slice(-4); const a = s0.replace(/[^0-9A-Za-z]/g, ''); return a.slice(-4) || '0000'; };
+  D.unitStart = () => (Store.db.settings.unitStart === 0 ? 0 : 1);
+  D.shipCode = (r) => {
+    const c = r.c; const total = Math.max(D.numOf(c.r_ordqty) || 0, D.numOf(c.r_to) || 0);
+    const w = Math.max(2, String(Math.max(total, 1)).length);
+    const pad = (n) => (n === '' || n == null || isNaN(+n) ? ''.padStart(w, '0') : String(Math.max(0, Math.round(+n))).padStart(w, '0'));
+    const line = String(c.r_line ?? '').trim() || '0';
+    const split = String(c.r_split ?? '').trim();
+    return `${D.supplierCode(c.r_sup)}-${D.last4(c.r_po)}-${D.last4(c.r_pn)}-${pad(c.r_from)}-${pad(c.r_to)}-L${line}${split ? '.' + split : ''}`;
+  };
+  /**
+   * כל שורת הזמנה בגיליון מעקב האספקות מקבלת לפחות באץ' אחד (אוטומטי: כל הכמות, בתאריך האספקה).
+   * באץ' אוטומטי מתעדכן לפי ההזמנה כל עוד לא שינו אותו ידנית. אחר כך: מספור יחידות רץ וקוד SHIP CODE לכל באץ'.
+   */
+  D.syncBatches = () => {
+    const m = D.mapping(); if (!m.order && !m.part) return false;
+    const ds = Store.db.datasets.receipts; const u = D.me();
+    const byOrd = new Map();
+    for (const r of ds.rows) if (!r.deleted && r.ord) { if (!byOrd.has(r.ord)) byOrd.set(r.ord, []); byOrd.get(r.ord).push(r); }
+    const pick = (o, k) => (m[k] ? o.c[m[k]] ?? '' : '');
+    const dueOf = (o) => { const v = String(pick(o, 'due') || ''); return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : ''; };
+    let changed = false; let ord = ds.rows.reduce((a, r) => Math.max(a, r.o || 0), 0);
+    const live = new Set();
+    for (const o of Store.rows('orders')) {
+      live.add(o.id);
+      const list = byOrd.get(o.id);
+      const base = { r_po: pick(o, 'order'), r_line: pick(o, 'line'), r_pn: pick(o, 'part'), r_desc: pick(o, 'desc'), r_sup: pick(o, 'supplier'), r_proj: pick(o, 'project'), r_ordqty: D.numOf(pick(o, 'qty')) ?? '' };
+      if (!list) {
+        const q = D.numOf(pick(o, 'qty'));
+        const row = { id: Store.uid(), o: ++ord, createdAt: Store.now(), createdBy: u ? u.id : '', ord: o.id, auto: 1, c: Object.assign({ r_split: '', r_bno: 1, r_qty: q ?? '', r_eta: dueOf(o), r_recv: '', r_doc: '', r_note: '' }, base) };
+        // הזמנה שכבר סופקה במלואה במעקב האספקות — הבאץ' שלה נחשב "התקבל"
+        const sup = D.numOf(pick(o, 'qtySupplied'));
+        if (q && sup != null && sup >= q) Object.assign(row.c, { r_recv: true, r_rdate: dueOf(o) || D.today(), r_rby: 'לפי מעקב אספקות' });
+        row.sync = { q: row.c.r_qty, eta: row.c.r_eta };
+        Store.touch(row); ds.rows.push(row); byOrd.set(o.id, [row]); changed = true; continue;
+      }
+      for (const r of list) {
+        let ch = false;
+        for (const [k, v] of Object.entries(base)) if ((r.c[k] ?? '') !== v) { r.c[k] = v; ch = true; }
+        if (r.auto && r.sync) {
+          if ((r.c.r_qty ?? '') !== (r.sync.q ?? '') || (r.c.r_eta ?? '') !== (r.sync.eta ?? '')) r.auto = 0; // שונה ידנית
+          else { const q = D.numOf(pick(o, 'qty')) ?? ''; const eta = dueOf(o); if (r.c.r_qty !== q || r.c.r_eta !== eta) { r.c.r_qty = q; r.c.r_eta = eta; r.sync = { q, eta }; ch = true; } }
+        }
+        if (ch) { Store.touch(r); changed = true; }
+      }
     }
-    Store.commit();
+    // באץ' אוטומטי של הזמנה שכבר לא קיימת — יורד
+    for (const r of ds.rows) if (!r.deleted && r.auto && r.ord && !live.has(r.ord) && !D.isReceived(r)) { r.deleted = true; Store.touch(r); changed = true; }
+    // מספור יחידות רץ לכל שורת הזמנה (לפי פיצול ומספר באץ') + SHIP CODE
+    const groups = new Map();
+    for (const r of ds.rows) if (!r.deleted) { const k = r.ord || ('#' + r.c.r_po + '|' + r.c.r_line + '|' + r.c.r_pn); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+    const st = D.unitStart();
+    for (const list of groups.values()) {
+      list.sort((a, b) => (+a.c.r_split || 0) - (+b.c.r_split || 0) || (+a.c.r_bno || 0) - (+b.c.r_bno || 0) || (a.o || 0) - (b.o || 0));
+      let next = st;
+      list.forEach((r, i) => {
+        const q = Math.max(0, Math.round(D.numOf(r.c.r_qty) || 0));
+        const from = q ? next : '', to = q ? next + q - 1 : '';
+        if (q) next += q;
+        let ch = false;
+        if (r.c.r_from !== from) { r.c.r_from = from; ch = true; }
+        if (r.c.r_to !== to) { r.c.r_to = to; ch = true; }
+        if (!r.c.r_bno) { r.c.r_bno = i + 1; ch = true; }
+        const code = D.shipCode(r);
+        if (r.c.r_ship !== code) { r.c.r_ship = code; ch = true; }
+        if (ch) { Store.touch(r); changed = true; }
+      });
+    }
+    if (changed) Store.commit();
+    return changed;
+  };
+  /** פיצול שורת הזמנה לבאצ'ים: batches = [{qty, eta, doc}], split = שורות פיצול (L3.1, L3.2…) */
+  D.createShipments = (order, batches, split) => {
+    const ds = Store.db.datasets.receipts; const u = D.me();
+    // הבאצ'ים הקודמים של השורה שעוד לא התקבלו מוחלפים בחלוקה החדשה
+    for (const r of ds.rows) if (!r.deleted && r.ord === order.id && !D.isReceived(r)) { r.deleted = true; Store.touch(r); }
+    const doneN = ds.rows.filter((r) => !r.deleted && r.ord === order.id).length;
+    let o = ds.rows.reduce((a, r) => Math.max(a, r.o || 0), 0);
+    const created = [];
+    batches.forEach((b, i) => {
+      const row = { id: Store.uid(), o: ++o, createdAt: Store.now(), createdBy: u ? u.id : '', ord: order.id, c: {
+        r_split: split ? String(i + 1) : '', r_bno: doneN + i + 1, r_qty: b.qty === '' || b.qty == null ? '' : +b.qty, r_eta: b.eta || '', r_doc: b.doc || '', r_recv: '', r_note: b.note || '' } };
+      Store.touch(row); ds.rows.push(row); created.push(row);
+    });
+    D.syncBatches();
     return created;
+  };
+  /** זיהוי משלוח לפי SHIP CODE (מלא, או חלק ממנו) */
+  D.findShip = (q) => {
+    const t = String(q || '').trim().toUpperCase().replace(/\s+/g, ''); if (!t) return [];
+    const rows = Store.rows('receipts');
+    const exact = rows.filter((r) => String(r.c.r_ship || '').toUpperCase() === t);
+    return exact.length ? exact : rows.filter((r) => String(r.c.r_ship || '').toUpperCase().includes(t)).slice(0, 30);
   };
   /**
    * אחרי שינוי בקבלות: תאריך קבלה ו"נקלט ע"י" מתמלאים אוטומטית, והכמות שהתקבלה בהזמנה
-   * מתעדכנת לסכום המשלוחים שהתקבלו (רק בהזמנות שיש להן משלוחים).
+   * מתעדכנת לסכום הבאצ'ים שהתקבלו (רק בהזמנות שיש בהן באץ' שהתקבל).
    */
   D.afterReceiptsChange = () => {
     const m = D.mapping(); const u = D.me(); let changed = false;
-    const sums = new Map();
+    const sums = new Map(); const anyGot = new Set();
     for (const r of Store.rows('receipts')) {
       const got = D.isReceived(r);
       if (got && !r.c.r_rdate) { r.c.r_rdate = D.today(); if (!r.c.r_rby && u) r.c.r_rby = u.first + ' ' + u.last; Store.touch(r); changed = true; }
       if (!got && r.c.r_rdate && r.c.r_rby && !r.manualDate) { r.c.r_rdate = ''; r.c.r_rby = ''; Store.touch(r); changed = true; }
-      // אחרי ייבוא מחדש של טבלת ההזמנות — קישור מחדש לפי מס' הזמנה + שורה + מק"ט
       if (m.order && (!r.ord || !(Store.rowById('orders', r.ord) || {}).c || Store.rowById('orders', r.ord).deleted)) {
         const hit = Store.rows('orders').find((o) => String(o.c[m.order] ?? '') === String(r.c.r_po ?? '') && (!m.line || !r.c.r_line || String(o.c[m.line] ?? '') === String(r.c.r_line)) && (!m.part || !r.c.r_pn || String(o.c[m.part] ?? '') === String(r.c.r_pn)));
         if (hit && hit.id !== r.ord) { r.ord = hit.id; Store.touch(r); changed = true; }
       }
-      if (r.ord) { const s0 = sums.get(r.ord) || 0; sums.set(r.ord, s0 + (got ? (D.numOf(r.c.r_qty) || 0) : 0)); }
+      if (r.ord) { sums.set(r.ord, (sums.get(r.ord) || 0) + (got ? (D.numOf(r.c.r_qty) || 0) : 0)); if (got) anyGot.add(r.ord); }
     }
-    if (m.qtySupplied) for (const [id, sum] of sums) {
-      const o = Store.rowById('orders', id); if (!o || o.deleted) continue;
+    if (m.qtySupplied) for (const id of anyGot) {
+      const o = Store.rowById('orders', id); if (!o || o.deleted) continue; const sum = sums.get(id);
       if (D.numOf(o.c[m.qtySupplied]) !== sum) { o.c[m.qtySupplied] = sum; Store.touch(o); changed = true; }
     }
+    if (D.syncBatches()) changed = true;
     if (changed) Store.commit();
     return changed;
+  };
+  /* ---------- ספקים: נבנים אוטומטית מגיליון מעקב האספקות ---------- */
+  D.ensureSuppliersSchema = () => {
+    const ds = Store.db.datasets.suppliers; if (!ds) return;
+    const have = new Set(ds.columns.map((c) => c.id)); let ch = false;
+    for (const c of Store.supplierDefaults()) if (!have.has(c.id)) { ds.columns.push(c); ch = true; }
+    if (ch) Store.commit();
+  };
+  D.syncSuppliers = () => {
+    const m = D.mapping(); if (!m.supplier) return false;
+    const ds = Store.db.datasets.suppliers; const have = new Map(Store.rows('suppliers').map((r) => [norm(r.c.s_name), r]));
+    let ch = false; let o = ds.rows.reduce((a, r) => Math.max(a, r.o || 0), 0);
+    for (const r of Store.rows('orders')) {
+      const name = String(r.c[m.supplier] ?? '').trim(); if (!name) continue;
+      const k = norm(name); let row = have.get(k);
+      if (!row) { row = { id: Store.uid(), o: ++o, createdAt: Store.now(), c: { s_name: name, s_no: m.supplierNo ? r.c[m.supplierNo] ?? '' : '' } }; Store.touch(row); ds.rows.push(row); have.set(k, row); ch = true; }
+      else if (m.supplierNo && !row.c.s_no && r.c[m.supplierNo]) { row.c.s_no = r.c[m.supplierNo]; Store.touch(row); ch = true; }
+    }
+    if (ch) Store.commit();
+    return ch;
+  };
+  D.supplierStats = () => {
+    const m = D.mapping(); const out = new Map();
+    const get = (n) => { const k = norm(n); if (!out.has(k)) out.set(k, { pos: new Set(), lines: 0, open: 0, delayed: 0, done: 0, way: 0 }); return out.get(k); };
+    if (m.supplier) for (const r of Store.rows('orders')) { const s0 = get(r.c[m.supplier]); s0.lines++; if (m.order) s0.pos.add(String(r.c[m.order])); const c = D.cat(r); if (c === 'delayed') s0.delayed++; else if (c === 'supplied' || c === 'closed') s0.done++; else if (c === 'open') s0.open++; }
+    for (const r of Store.rows('receipts')) if (!D.isReceived(r)) get(r.c.r_sup).way++;
+    return out;
+  };
+  /* ---------- 40 מנועים: נתונים מגיליון מעקב האספקות לפי המק"ט בעמודה הראשונה ---------- */
+  D.partIndex = () => {
+    const m = D.mapping(); const idx = new Map(); if (!m.part) return idx;
+    for (const r of Store.rows('orders')) { const k = normPart(r.c[m.part]); if (!k) continue; if (!idx.has(k)) idx.set(k, []); idx.get(k).push(r); }
+    return idx;
+  };
+  D.engineCalc = (row, idx, engines) => {
+    const m = D.mapping(); const lines = idx.get(normPart(row.c.e_pn)) || [];
+    const uniq = (k) => [...new Set(lines.map((o) => String(o.c[m[k]] ?? '').trim()).filter(Boolean))];
+    const ordered = lines.reduce((a, o) => a + (D.numOf(o.c[m.qty]) || 0), 0);
+    const supplied = lines.reduce((a, o) => a + (D.numOf(o.c[m.qtySupplied]) || 0), 0);
+    const per = String(row.c.e_pn || '').trim() ? (D.numOf(row.c.e_per) ?? 1) : null;
+    const required = per != null ? per * engines : null;
+    const dues = lines.filter((o) => ['open', 'delayed'].includes(D.cat(o))).map((o) => String(o.c[m.due] || '')).filter((d) => /^\d{4}-\d{2}-\d{2}/.test(d)).sort();
+    const allDues = lines.map((o) => String(o.c[m.due] || '')).filter((d) => /^\d{4}-\d{2}-\d{2}/.test(d)).sort();
+    const diff = required != null ? ordered - required : null;
+    const status = !String(row.c.e_pn || '').trim() ? '' : !lines.length ? 'לא הוזמן' : diff == null ? 'חסרה כמות למנוע' : diff < 0 ? `חסר ${Math.abs(diff)}` : diff > 0 ? `חורג ${diff}` : 'תקין';
+    return { pos: m.order ? uniq('order').join(', ') : '', due: dues[0] || allDues[allDues.length - 1] || '', sup: m.supplier ? uniq('supplier').join(', ') : '',
+      required, ordered, supplied, balance: lines.length ? ordered - supplied : null, diff, status, n: lines.length };
   };
   D.receiptStats = (rows) => {
     const s = { all: rows.length, got: 0, way: 0, late: 0, today: 0, week: 0, qtyGot: 0, qtyAll: 0, bySup: new Map(), byProj: new Map() };

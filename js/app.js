@@ -443,6 +443,67 @@
   }
 
   /* ================= מעטפת ================= */
+  /* ---------- פלטת צבעים (3 צבעים), לבחירת המשתמש ---------- */
+  const PALETTES = [
+    { id: 'aero', name: 'תעופה', c: ['#2F5BD3', '#0E9F9A', '#F2A93B'] },
+    { id: 'dusk', name: 'דמדומים', c: ['#5B4BDB', '#E0548A', '#8FD14F'] },
+    { id: 'forest', name: 'יער', c: ['#1F7A55', '#B8935A', '#E4664A'] },
+    { id: 'royal', name: 'מלכותי', c: ['#6A3FC1', '#2FA7D0', '#E8B23A'] },
+    { id: 'steel', name: 'פלדה', c: ['#2E4A62', '#6D8BA8', '#E07A3F'] },
+  ];
+  const hex2rgb = (h) => { const n = parseInt(String(h).replace('#', ''), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const shade = (h, k) => { const [r, g, b] = hex2rgb(h); const f = (x) => Math.max(0, Math.min(255, Math.round(k < 0 ? x * (1 + k) : x + (255 - x) * k))); return '#' + [f(r), f(g), f(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); };
+  function getPalette() { try { const p = JSON.parse(localStorage.getItem('pt.palette')); if (p && Array.isArray(p.c) && p.c.length === 3) return p; } catch { /* */ } return PALETTES[0]; }
+  function applyPalette(p = getPalette()) {
+    const [a, b, c] = p.c; const R = document.documentElement.style;
+    R.setProperty('--accent', a); R.setProperty('--accent-2', shade(a, -0.22)); R.setProperty('--accent-soft', shade(a, 0.88));
+    R.setProperty('--c1', a); R.setProperty('--c2', b); R.setProperty('--c3', c);
+    R.setProperty('--c1-rgb', hex2rgb(a).join(',')); R.setProperty('--c2-rgb', hex2rgb(b).join(',')); R.setProperty('--c3-rgb', hex2rgb(c).join(','));
+  }
+  function paletteDialog() {
+    const cur = getPalette(); const sel = { id: cur.id, c: [...cur.c] };
+    const body = document.createElement('div'); body.className = 'pal-dlg';
+    const draw = () => {
+      body.innerHTML = `<div class="pal-list">${PALETTES.map((p) => `<button type="button" class="pal${sel.id === p.id ? ' on' : ''}" data-p="${p.id}">${p.c.map((x) => `<i style="background:${x}"></i>`).join('')}<span>${p.name}</span></button>`).join('')}</div>
+        <p class="muted sm-note">או בחר שלושה צבעים משלך — ראשי, משני והדגשה:</p>
+        <div class="pal-custom">${sel.c.map((x, i) => `<label><input type="color" value="${x}" data-i="${i}"><span>${['ראשי', 'משני', 'הדגשה'][i]}</span></label>`).join('')}</div>
+        <div class="pal-prev"><button class="btn btn-primary" type="button">כפתור ראשי</button><span class="chip" style="background:color-mix(in srgb, ${sel.c[1]} 18%, transparent);color:${shade(sel.c[1], -0.35)}">משני</span><span class="chip" style="background:color-mix(in srgb, ${sel.c[2]} 22%, transparent);color:${shade(sel.c[2], -0.4)}">הדגשה</span></div>`;
+      body.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { const p = PALETTES.find((x) => x.id === b.dataset.p); sel.id = p.id; sel.c = [...p.c]; applyPalette(sel); draw(); }));
+      body.querySelectorAll('[data-i]').forEach((inp) => (inp.oninput = () => { sel.c[+inp.dataset.i] = inp.value; sel.id = 'custom'; applyPalette(sel); body.querySelectorAll('.pal').forEach((x) => x.classList.remove('on')); }));
+    };
+    draw();
+    UI.modal({ title: 'פלטת צבעים', body, actions: [{ label: 'ביטול', action: () => applyPalette() }, { label: 'שמירה', primary: true, action: () => { localStorage.setItem('pt.palette', JSON.stringify(sel)); applyPalette(sel); UI.toast('הפלטה נשמרה', 'ok'); } }] });
+  }
+  /* ---------- כפתורים מגנטיים + גלילה חלקה ---------- */
+  function magnetize() { /* מטופל גלובלית */ }
+  (function magneticButtons() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let cur = null;
+    document.addEventListener('pointermove', (e) => {
+      const el = e.target.closest && e.target.closest('.magnetic, .btn-primary, .dash-exp, .more-btn, .tab-add');
+      if (cur && cur !== el) { cur.style.transform = ''; cur.classList.remove('mag-on'); cur = null; }
+      if (!el || el.disabled) return;
+      const r = el.getBoundingClientRect(); const x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+      el.style.transform = `translate(${(x * 0.18).toFixed(1)}px, ${(y * 0.28).toFixed(1)}px)`; el.classList.add('mag-on'); cur = el;
+    }, { passive: true });
+    document.addEventListener('pointerleave', () => { if (cur) { cur.style.transform = ''; cur = null; } });
+  })();
+  (function smoothScroll() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const st = new WeakMap();
+    document.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const v = e.target.closest && e.target.closest('.view'); if (!v || e.target.closest('.grid-area, .modal, .menu, .colp, .plan-scroll, .preview, textarea, select')) return;
+      if (v.scrollHeight <= v.clientHeight) return;
+      e.preventDefault();
+      let s0 = st.get(v); if (!s0) { s0 = { target: v.scrollTop, raf: 0 }; st.set(v, s0); }
+      if (!s0.raf) s0.target = v.scrollTop;
+      s0.target = Math.max(0, Math.min(v.scrollHeight - v.clientHeight, s0.target + e.deltaY * (e.deltaMode === 1 ? 32 : 1)));
+      if (!s0.raf) { const step = () => { const d = s0.target - v.scrollTop; if (Math.abs(d) < 0.6) { v.scrollTop = s0.target; s0.raf = 0; return; } v.scrollTop += d * 0.16; s0.raf = requestAnimationFrame(step); }; s0.raf = requestAnimationFrame(step); }
+    }, { passive: false });
+  })();
+  applyPalette();
+
   function renderShell() {
     const u = Store.currentUser();
     try { const saved = JSON.parse(sessionStorage.getItem('pt.route')); if (saved) S.route = saved; } catch { }
@@ -465,7 +526,7 @@
     $('#userBtn').addEventListener('click', (e) => userMenu(e.currentTarget));
     $('#syncPill').addEventListener('click', () => Store.syncNow());
     $('#themeBtn').addEventListener('click', (e) => Theme.toggle(e.currentTarget));
-    D.ensureBomSchema(); D.ensureReceiptsSchema();
+    D.ensureBomSchema(); D.ensureReceiptsSchema(); D.ensureSuppliersSchema();
     D.syncProjects();
     renderTabs();
     renderMain();
@@ -478,15 +539,16 @@
     Notifier.start();
     if (location.hash === '#delayed') { history.replaceState(null, '', location.pathname + location.search); setTimeout(openDelayed, 300); }
   }
-  const FIXED = ['home', 'main', 'bom', 'recv'];
-  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable', recv: 'rtable' };
+  const FIXED = ['home', 'main', 'bom', 'recv', 'sup'];
+  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable', recv: 'rtable', sup: 'stable' };
+  const isSheetTab = (t) => String(t || '').startsWith('x:');
   function go(tab, sub) {
     S.route = { tab, sub: sub || DEFAULT_SUB[tab] || (S.route.tab === tab ? S.route.sub : 'dashboard') };
     S.catFilter = null;
     sessionStorage.setItem('pt.route', JSON.stringify(S.route));
     renderTabs(); renderMain();
   }
-  function currentProject() { return FIXED.includes(S.route.tab) ? null : Store.projects().find((p) => p.id === S.route.tab); }
+  function currentProject() { return FIXED.includes(S.route.tab) || isSheetTab(S.route.tab) ? null : Store.projects().find((p) => p.id === S.route.tab); }
 
   function renderTabs() {
     const el = $('#tabs'); if (!el) return;
@@ -495,7 +557,10 @@
     let h = `<button class="tab ${t === 'home' ? 'on' : ''}" data-tab="home" role="tab">${icon('chart', 15)}<span>דשבורד משולב</span></button>
       <button class="tab ${t === 'main' ? 'on' : ''}" data-tab="main" role="tab">${icon('table', 15)}<span>הזמנות</span><em>${fmtN(Store.rows('orders').length)}</em></button>
       <button class="tab ${t === 'bom' ? 'on' : ''}" data-tab="bom" role="tab">${icon('layers', 15)}<span>BOM</span><em>${fmtN(Store.rows('bom').length)}</em></button>
-      <button class="tab ${t === 'recv' ? 'on' : ''}" data-tab="recv" role="tab" title="משלוחים שעוד לא התקבלו">${icon('box', 15)}<span>קבלת סחורה</span><em>${fmtN(Store.rows('receipts').filter((r) => !D.isReceived(r)).length)}</em></button>
+      <button class="tab ${t === 'recv' ? 'on' : ''}" data-tab="recv" role="tab" title="באצ'ים שעוד לא התקבלו">${icon('truck', 15)}<span>SHIP CODE</span><em>${fmtN(Store.rows('receipts').filter((r) => !D.isReceived(r)).length)}</em></button>
+      <button class="tab ${t === 'sup' ? 'on' : ''}" data-tab="sup" role="tab">${icon('user', 15)}<span>ספקים</span><em>${fmtN(Store.rows('suppliers').length)}</em></button>`;
+    for (const sh of Store.sheets()) h += `<button class="tab sheet-tab ${t === 'x:' + sh.id ? 'on' : ''}" data-tab="x:${sh.id}" role="tab">${icon(sh.kind === 'engines' ? 'engine' : 'sheet', 15)}<span>${esc(sh.name)}</span></button>`;
+    h += `<button class="tab tab-add" id="addSheet" title="הוספת גיליון" aria-label="הוספת גיליון">${icon('sheet', 15)}${icon('plus', 12)}</button>
       <span class="tab-sep" aria-hidden="true"></span>`;
     for (const p of projects) {
       const n = D.projectRows(p).length;
@@ -506,9 +571,11 @@
     el.innerHTML = h;
     el.querySelectorAll('[data-tab]').forEach((b) => {
       b.addEventListener('click', () => go(b.dataset.tab));
-      if (!FIXED.includes(b.dataset.tab)) b.addEventListener('contextmenu', (e) => { e.preventDefault(); projectMenu(b.dataset.tab, e.clientX, e.clientY); });
+      if (isSheetTab(b.dataset.tab)) b.addEventListener('contextmenu', (e) => { e.preventDefault(); sheetMenu(b.dataset.tab.slice(2), e.clientX, e.clientY); });
+      else if (!FIXED.includes(b.dataset.tab)) b.addEventListener('contextmenu', (e) => { e.preventDefault(); projectMenu(b.dataset.tab, e.clientX, e.clientY); });
     });
     $('#addProject').addEventListener('click', addProjectFlow);
+    $('#addSheet').addEventListener('click', (e) => addSheetMenu(e.currentTarget));
     if (!D.canTabs()) $('#addProject').hidden = true;
     setTimeout(() => S.newTabs.clear(), 1200);
     const on = el.querySelector('.tab.on'); on && on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -588,6 +655,7 @@
       mgr && gh ? { label: 'שינוי קוד צוות…', icon: 'lock', action: () => teamCodeDialog(false) } : null,
       mgr && gh ? { label: 'קישור חיבור למכשיר נוסף', icon: 'link', action: shareLink } : null,
       Store.isServer ? { label: 'חיבור מכשירים נוספים ברשת', icon: 'link', action: serverLinkDialog } : null,
+      { label: 'פלטת צבעים…', icon: 'palette', action: paletteDialog },
       Store.isFolder ? { label: 'הזמנת עובדים לעבוד בקובץ', icon: 'link', action: inviteDialog } : null,
       Store.isFolder && mgr ? { label: 'היסטוריה ושחזור', icon: 'undo', action: historyDialog } : null,
       Store.isFolder && mgr ? { label: `תיקיית הנתונים: ${Store.folderName} · החלפה…`, icon: 'box', action: async () => { try { await Store.chooseFolder(true); renderTabs(); renderMain(); UI.toast('הנתונים נשמרים עכשיו בתיקייה ' + Store.folderName, 'ok'); } catch (e) { if (e.name !== 'AbortError') UI.toast(e.message, 'error'); } } } : null,
@@ -782,19 +850,22 @@
   function renderMain(anim = true) {
     const main = $('#main'); if (!main) return;
     if (S.grid) { S.grid.destroy(); S.grid = null; }
+    main.classList.toggle('is-home', S.route.tab === 'home' && (Store.rows('orders').length > 0 || Store.rows('bom').length > 0));
     const p = currentProject();
+    if (isSheetTab(S.route.tab)) { const sh = Store.sheets().find((x) => 'x:' + x.id === S.route.tab); if (sh) return renderSheetTab(main, sh, anim); }
     if (!FIXED.includes(S.route.tab) && !p) { S.route = { tab: 'home', sub: 'home' }; return renderMain(anim); }
     if (p && !Store.isUnlocked(p.id)) return renderLock(main, p);
     const SUBS = {
       home: [],
       main: [['orders', 'table', 'טבלת הזמנות'], ['odash', 'chart', 'דשבורד הזמנות']],
       bom: [['bomtable', 'table', 'טבלת BOM'], ['bdash', 'chart', 'דשבורד BOM']],
-      recv: [['rtable', 'table', 'משלוחים'], ['rdash', 'chart', 'דשבורד קבלות'], ['rbom', 'layers', 'BOM מול קבלות']],
+      recv: [['rtable', 'table', "באצ'ים ו-SHIP CODE"], ['rscan', 'scan', 'זיהוי בקבלה'], ['rplan', 'calendar', 'פריסה חודשית ושנתית'], ['rdash', 'chart', 'דשבורד'], ['rbom', 'layers', 'BOM מול קבלות']],
+      sup: [['stable', 'table', 'ספקים']],
     };
     const subs = p ? [['dashboard', 'chart', 'דשבורד משולב'], ['orders', 'table', 'הזמנות'], ['bom', 'layers', 'BOM'], ['recv', 'box', 'קבלת סחורה'], ['rbomp', 'layers', 'BOM מול קבלות']] : SUBS[S.route.tab];
     if (subs.length && !subs.some((x) => x[0] === S.route.sub)) S.route.sub = subs[0][0];
     if (!subs.length) S.route.sub = 'home';
-    const TITLES = { home: 'דשבורד משולב', main: 'הזמנות', bom: 'BOM', recv: 'קבלת סחורה' };
+    const TITLES = { home: 'דשבורד משולב', main: 'הזמנות', bom: 'BOM', recv: 'SHIP CODE SYSTEM', sup: 'ספקים' };
     main.innerHTML = `
       <div class="view-head">
         <div class="vh-title">${p ? `<i class="pdot lg" style="--pc:${p.color}"></i><h1>${esc(p.name)}</h1>` : `<h1>${TITLES[S.route.tab]}</h1>`}</div>
@@ -811,6 +882,9 @@
     else if (sub === 'bdash') renderBomDash(v);
     else if (sub === 'dashboard') renderDashboard(v, p);
     else if (sub === 'rtable') renderReceipts(v, null);
+    else if (sub === 'rscan') renderReceiptScan(v);
+    else if (sub === 'rplan') renderReceiptPlan(v);
+    else if (sub === 'stable') renderSuppliers(v);
     else if (sub === 'recv') renderReceipts(v, p);
     else if (sub === 'rdash') renderReceiptsDash(v, null);
     else if (sub === 'rbom') renderReceiptsBom(v, null);
@@ -824,7 +898,7 @@
     if (!isGridView()) setStatus('');
     countUp(v, anim);
   }
-  const isGridView = () => ['orders', 'bom', 'bomtable', 'rtable', 'recv'].includes(S.route.sub);
+  const isGridView = () => isSheetTab(S.route.tab) || ['orders', 'bom', 'bomtable', 'rtable', 'recv', 'stable', 'rscan', 'rplan'].includes(S.route.sub);
 
   function renderLock(main, p) {
     main.innerHTML = `<div class="lock-screen"><form class="card form-card narrow" id="lockForm">
@@ -1319,7 +1393,7 @@
     prog.set(0.82, 'בונה לשוניות פרויקט', `${fmtN(data.length)} שורות`);
     await UI.yieldUI();
     Store.commit();
-    if (Store.rows('receipts').length) D.afterReceiptsChange();
+    D.afterReceiptsChange(); D.syncSuppliers();
     // לשוניות הפרויקט נבנות אוטומטית מעמודת הפרויקט
     const r = D.syncProjects();
     r.created.forEach((x) => S.newTabs.add(x.id));
@@ -1435,13 +1509,15 @@
   }
 
   /* ================= קבלת סחורה ================= */
+  const RCV_DERIVED = new Set(['r_ship', 'r_po', 'r_line', 'r_pn', 'r_desc', 'r_sup', 'r_proj', 'r_ordqty', 'r_from', 'r_to']);
   function renderReceipts(v, p) {
     const RS = (S.rcvFilter ||= 'all');
+    D.syncBatches();
     v.innerHTML = `
       <div class="toolbar">
         <label class="search">${icon('search', 15)}<input type="search" id="q" placeholder="חיפוש SHIP CODE, הזמנה, מק&quot;ט, ספק…"></label>
         <div class="tb-group">
-          <button class="btn btn-primary" id="newShip">${icon('plus', 16)}<span>קליטת משלוח</span></button>
+          <button class="btn btn-primary magnetic" id="newShip">${icon('plus', 16)}<span>פיצול לבאצ'ים</span></button>
           <button class="btn btn-soft" id="markGot" title="סימון כל השורות המסומנות כ&quot;התקבל&quot;">${icon('check', 16)}<span>סימון התקבל</span></button>
           <button class="btn btn-soft" id="exp">${icon('download', 16)}<span>ייצוא</span></button>
         </div>
@@ -1479,8 +1555,8 @@
       dataset: 'receipts', label: p ? 'קבלת סחורה ' + p.name : 'קבלת סחורה', rowHeight, wrap: () => S.wrap, onZoom: zoomChanged, cellFont: () => S.view, onSearch: () => renderChips(),
       filter: (r) => (!p || D.pk(r.c.r_proj) === D.projKey(p)) && passQuick(r),
       defaults: () => (p ? { r_proj: p.name } : {}),
-      readOnly: (col) => !D.can('receive') || (col.id === 'r_ship' && !D.can('admin')),
-      colLocked: (col) => !D.can('receive') || (col && col.id === 'r_ship' && !D.can('admin')),
+      readOnly: (col) => !D.can('receive') || RCV_DERIVED.has(col.id),
+      colLocked: (col) => !D.can('receive') || (col && RCV_DERIVED.has(col.id)),
       canAdd: () => D.can('receive'), canDel: () => D.can('receive'), canAdmin: () => D.can('admin'),
       virtualCols: () => { asmIdx = null; return virt; },
       decorate: (row, col, val, txt) => {
@@ -1495,7 +1571,7 @@
       onStats: (s) => setStatus(statsText(s)),
       onChange: () => { if (D.afterReceiptsChange()) g.refresh(true); renderTabs(); renderRQuick(); },
       onFilter: () => renderChips(),
-      emptyHtml: `<div><b>אין עדיין משלוחים${p ? ' ל-' + esc(p.name) : ''}</b><p>לחץ "קליטת משלוח", בחר שורת הזמנה ופצל אותה למשלוחים — לכל משלוח נוצר SHIP CODE אוטומטי. כשהסחורה מגיעה מסמנים "התקבל", והכמות שהתקבלה מתעדכנת בטבלת ההזמנות.</p></div>`,
+      emptyHtml: `<div><b>אין עדיין באצ'ים${p ? ' ל-' + esc(p.name) : ''}</b><p>ברגע שיש הזמנות בגיליון מעקב האספקות, כל שורת הזמנה מקבלת כאן באץ' עם SHIP CODE אוטומטי. "פיצול לבאצ'ים" מחלק שורה לכמה משלוחים, כל אחד עם קוד משלו.</p></div>`,
     });
     S.grid = g;
     bindViewControls(g);
@@ -1533,7 +1609,7 @@
     const body = document.createElement('div');
     body.className = 'ship-dlg';
     const orders = (p ? D.projectRows(p) : Store.rows('orders'));
-    const shippedOf = (o) => Store.rows('receipts').filter((r) => r.ord === o.id).reduce((a, r) => a + (D.numOf(r.c.r_qty) || 0), 0);
+    const shippedOf = (o) => Store.rows('receipts').filter((r) => r.ord === o.id && D.isReceived(r)).reduce((a, r) => a + (D.numOf(r.c.r_qty) || 0), 0);
     let picked = orderRow;
     const f = (o, k) => (m[k] ? String(o.c[m[k]] ?? '') : '');
     function drawPick() {
@@ -1554,21 +1630,29 @@
       const left = Math.max(0, ordQty - already);
       body.innerHTML = `
         <div class="ship-ord"><div><b>הזמנה ${esc(f(o, 'order') || '—')}${f(o, 'line') ? ' · שורה ' + esc(f(o, 'line')) : ''}</b><span>${esc(f(o, 'part'))} — ${esc(f(o, 'desc'))}</span><span>${esc(f(o, 'supplier'))}${f(o, 'project') ? ' · ' + esc(f(o, 'project')) : ''}</span></div>
-          <div class="ship-q"><span>בהזמנה</span><b>${fmtN(ordQty)}</b><span>כבר במשלוחים</span><b>${fmtN(already)}</b><span>נותר</span><b class="${left ? '' : 'ok'}">${fmtN(left)}</b></div></div>
-        <div class="ship-n"><span>מספר משלוחים</span><div class="stepper"><button type="button" data-n="-1" aria-label="פחות">−</button><b data-cnt>1</b><button type="button" data-n="1" aria-label="יותר">+</button></div>
+          <div class="ship-q"><span>בהזמנה</span><b>${fmtN(ordQty)}</b><span>כבר התקבל</span><b>${fmtN(already)}</b><span>נותר</span><b class="${left ? '' : 'ok'}">${fmtN(left)}</b></div></div>
+        <label class="chk split-t"><input type="checkbox" data-split><span>פריט מפוצל לשורות פיצול (L${esc(f(o, 'line') || '?')}.1, L${esc(f(o, 'line') || '?')}.2 …)</span></label>
+        <div class="ship-n"><span>מספר באצ'ים</span><div class="stepper"><button type="button" data-n="-1" aria-label="פחות">−</button><b data-cnt>1</b><button type="button" data-n="1" aria-label="יותר">+</button></div>
           <button type="button" class="btn btn-ghost" data-even>${icon('wand', 15)}<span>חלוקה שווה של היתרה</span></button></div>
         <div class="ship-lines" data-lines></div>
         <p class="form-msg" data-sum></p>
         ${orderRow ? '' : '<button type="button" class="btn btn-ghost" data-back>← בחירת הזמנה אחרת</button>'}`;
       let lines = [{ qty: left || '', eta: o.c[m.due] ? String(o.c[m.due]).slice(0, 10) : '', doc: '' }];
       const L = body.querySelector('[data-lines]'), cnt = body.querySelector('[data-cnt]'), sum = body.querySelector('[data-sum]');
+      const splitBox = body.querySelector('[data-split]');
+      const codeFor = (i) => {
+        let from = D.unitStart(); for (let k = 0; k < i; k++) from += Math.max(0, Math.round(+lines[k].qty || 0));
+        const q = Math.max(0, Math.round(+lines[i].qty || 0));
+        return D.shipCode({ c: { r_sup: f(o, 'supplier'), r_po: f(o, 'order'), r_pn: f(o, 'part'), r_line: f(o, 'line'), r_ordqty: ordQty, r_split: splitBox.checked ? String(i + 1) : '', r_from: q ? from : '', r_to: q ? from + q - 1 : '' } });
+      };
+      splitBox.onchange = () => draw();
       const draw = () => {
         cnt.textContent = lines.length;
-        L.innerHTML = lines.map((l, i) => `<div class="ship-line"><em>${esc(D.nextShipCode(f(o, 'order')).replace(/-\d+$/, '')) + '-' + String(Number((D.nextShipCode(f(o, 'order')).match(/-(\d+)$/) || [0, 1])[1]) + i).padStart(2, '0')}</em>
+        L.innerHTML = lines.map((l, i) => `<div class="ship-line"><em data-code="${i}">${esc(codeFor(i))}</em>
           <label><span>כמות</span><input type="number" min="0" step="any" data-k="qty" data-i="${i}" value="${esc(l.qty)}" dir="ltr"></label>
           <label><span>תאריך הגעה צפוי</span><input type="date" data-k="eta" data-i="${i}" value="${esc(l.eta)}"></label>
           <label><span>תעודת משלוח</span><input type="text" data-k="doc" data-i="${i}" value="${esc(l.doc)}" dir="ltr"></label></div>`).join('');
-        L.querySelectorAll('input').forEach((inp) => (inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; total(); }));
+        L.querySelectorAll('input').forEach((inp) => (inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.k] = inp.value; total(); L.querySelectorAll('[data-code]').forEach((e) => (e.textContent = codeFor(+e.dataset.code))); }));
         total();
       };
       const total = () => { const t = lines.reduce((a, l) => a + (+l.qty || 0), 0); sum.className = 'form-msg' + (ordQty && t + already > ordQty ? ' err' : ''); sum.textContent = `סה"כ במשלוחים: ${fmtN(t)}${ordQty ? ` מתוך יתרה של ${fmtN(left)}` : ''}${ordQty && t + already > ordQty ? ' — יותר מהכמות בהזמנה' : ''}`; };
@@ -1576,16 +1660,16 @@
       body.querySelector('[data-even]').onclick = () => { const n = lines.length; const base = Math.floor(left / n); let rest = left - base * n; lines.forEach((l) => { l.qty = base + (rest-- > 0 ? 1 : 0); }); draw(); };
       const back = body.querySelector('[data-back]'); if (back) back.onclick = () => { picked = null; drawPick(); };
       draw();
-      body._lines = () => lines;
+      body._lines = () => lines; body._split = () => splitBox.checked;
     }
-    const dlg = UI.modal({ title: 'קליטת משלוח — פיצול הזמנה למשלוחים', body, wide: true, actions: [
+    const dlg = UI.modal({ title: "פיצול שורת הזמנה לבאצ'ים — SHIP CODE", body, wide: true, actions: [
       { label: 'ביטול' },
-      { label: 'יצירת משלוחים', primary: true, icon: 'check', action: () => {
+      { label: "יצירת באצ'ים", primary: true, icon: 'check', action: () => {
         if (!picked) { UI.toast('בחר קודם שורת הזמנה.', 'info'); return false; }
         const lines = (body._lines ? body._lines() : []).filter((l) => +l.qty > 0);
         if (!lines.length) { UI.toast('הזן כמות לפחות במשלוח אחד.', 'info'); return false; }
-        const made = D.createShipments(picked, lines);
-        UI.toast(`נוצרו ${made.length} משלוחים: ${made.map((r) => r.c.r_ship).join(', ')}`, 'ok', 5000);
+        const made = D.createShipments(picked, lines, body._split && body._split());
+        UI.toast(`נוצרו ${made.length} באצ'ים: ${made.map((r) => r.c.r_ship).join(', ')}`, 'ok', 6000);
         if (S.route.tab === 'recv' || S.route.sub === 'recv') renderMain(false); else renderTabs();
       } },
     ] });
@@ -1632,6 +1716,289 @@
       <section class="card panel"><header class="ph"><h2>מכלולים — מה כבר התקבל</h2></header>
         <div class="rbom">${asm.map(([n, a]) => { const f = a.req ? a.got / a.req : 0; return `<div class="rbom-row"><span class="rb-n" title="${esc(n)}">${esc(n)}</span><div class="rb-bar"><i style="width:${Math.round(f * 100)}%" class="${f >= 1 ? 'full' : f > 0 ? 'part' : ''}"></i></div><b>${pct(f)}</b><span class="muted">${fmtN(a.got)} / ${fmtN(a.req)} יח' · ${fmtN(a.full)}/${fmtN(a.lines)} מק"טים</span></div>`; }).join('')}</div>
       </section>`;
+  }
+
+  /* ================= SHIP CODE: זיהוי בקבלת סחורה ================= */
+  function renderReceiptScan(v) {
+    D.syncBatches();
+    S.scanLog ||= [];
+    v.innerHTML = `
+      <section class="scan-hero card">
+        <div class="scan-in"><span class="scan-ic">${icon('scan', 26)}</span>
+          <input id="scanQ" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="SID-6416-8250-01-08-L3" aria-label="SHIP CODE">
+          <button class="btn btn-primary magnetic" id="scanGo">${icon('search', 16)}<span>זיהוי</span></button></div>
+        <p class="muted">סורקים או מקלידים את הקוד שעל המשלוח (גם חלק ממנו). המערכת מראה לאיזו הזמנה, פריט ובאץ' הוא שייך — ואפשר לסמן "התקבל" מכאן.</p>
+      </section>
+      <div class="scan-res" id="scanRes"></div>
+      <section class="card panel scan-log"><header class="ph sticky-h"><h2>נקלטו במשמרת הזו</h2></header><div id="scanLog"></div></section>`;
+    const q = $('#scanQ'), res = $('#scanRes');
+    const card = (r) => { const st = D.receiptState(r); return `<article class="scan-card st-${st}">
+        <header><span class="ship big">${esc(r.c.r_ship)}</span><span class="chip c-${D.RSTATE[st].cls}">${D.RSTATE[st].label}</span></header>
+        <dl><div><dt>ספק</dt><dd>${esc(r.c.r_sup || '—')}</dd></div><div><dt>הזמנה / שורה</dt><dd>${esc(r.c.r_po || '—')} · L${esc(r.c.r_line || '?')}${r.c.r_split ? '.' + esc(r.c.r_split) : ''}</dd></div>
+          <div><dt>מק"ט</dt><dd>${esc(r.c.r_pn || '—')}</dd></div><div><dt>תיאור</dt><dd>${esc(r.c.r_desc || '—')}</dd></div>
+          <div><dt>באץ'</dt><dd>${esc(r.c.r_bno || 1)} · ${fmtN(D.numOf(r.c.r_qty) || 0)} יח' (${esc(r.c.r_from)}–${esc(r.c.r_to)})</dd></div><div><dt>כמות בשורה</dt><dd>${fmtN(D.numOf(r.c.r_ordqty) || 0)}</dd></div>
+          <div><dt>תאריך צפוי</dt><dd>${esc(Grid.util.fmtDate(String(r.c.r_eta || '')) || '—')}</dd></div><div><dt>פרויקט</dt><dd>${esc(r.c.r_proj || '—')}</dd></div></dl>
+        <footer>${D.isReceived(r) ? `<span class="muted">התקבל ${esc(Grid.util.fmtDate(String(r.c.r_rdate || '')))} · ${esc(r.c.r_rby || '')}</span>` : D.can('receive') ? `<button class="btn btn-primary magnetic" data-got="${r.id}">${icon('check', 16)}<span>סימון התקבל</span></button>` : ''}</footer></article>`; };
+    const drawLog = () => { $('#scanLog').innerHTML = S.scanLog.length ? `<ul class="rlist">${S.scanLog.map((x) => `<li><span class="ship">${esc(x.code)}</span><span class="rl-m">${esc(x.what)}</span><em>${esc(x.at)}</em></li>`).join('')}</ul>` : '<p class="muted pad">עדיין לא נקלט כלום.</p>'; };
+    const run = () => {
+      const hits = D.findShip(q.value);
+      res.innerHTML = !q.value.trim() ? '' : hits.length ? hits.map(card).join('') : `<div class="card pad empty-scan">${icon('alert', 20)}<b>לא נמצא משלוח עם הקוד הזה</b><span class="muted">בדוק שהקוד הוקלד נכון, או חפש לפי חלק ממנו (למשל ארבע ספרות ההזמנה).</span></div>`;
+      res.querySelectorAll('[data-got]').forEach((b) => (b.onclick = () => {
+        const r = Store.rowById('receipts', b.dataset.got); if (!r) return;
+        r.c.r_recv = true; Store.touch(r); D.afterReceiptsChange(); Store.commit();
+        S.scanLog.unshift({ code: r.c.r_ship, what: `${r.c.r_sup || ''} · ${fmtN(D.numOf(r.c.r_qty) || 0)} יח'`, at: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) });
+        UI.toast('נקלט: ' + r.c.r_ship, 'ok'); renderTabs(); run(); drawLog(); q.select();
+      }));
+    };
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    q.addEventListener('input', debounce(run, 250));
+    $('#scanGo').onclick = run;
+    drawLog(); setTimeout(() => q.focus(), 80);
+  }
+
+  /* ================= SHIP CODE: פריסה חודשית ושנתית ================= */
+  function renderReceiptPlan(v) {
+    D.syncBatches();
+    const rows = Store.rows('receipts').filter((r) => /^\d{4}-\d{2}/.test(String(r.c.r_eta || '')));
+    const years = [...new Set(rows.map((r) => +String(r.c.r_eta).slice(0, 4)))].sort();
+    const thisY = new Date().getFullYear();
+    S.planYear ||= years.includes(thisY) ? thisY : years[years.length - 1] || thisY;
+    S.planBy ||= 'sup';
+    const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+    const draw = () => {
+      const yr = rows.filter((r) => +String(r.c.r_eta).slice(0, 4) === S.planYear);
+      const keyOf = (r) => String((S.planBy === 'sup' ? r.c.r_sup : S.planBy === 'proj' ? r.c.r_proj : r.c.r_po) || '—').trim();
+      const M = new Map(); const tot = Array.from({ length: 12 }, () => ({ b: 0, u: 0, late: 0 }));
+      for (const r of yr) { const k = keyOf(r); const mi = +String(r.c.r_eta).slice(5, 7) - 1; if (!M.has(k)) M.set(k, Array.from({ length: 12 }, () => ({ b: 0, u: 0, late: 0, got: 0 }))); const c = M.get(k)[mi]; const q = D.numOf(r.c.r_qty) || 0; c.b++; c.u += q; tot[mi].b++; tot[mi].u += q; const st = D.receiptState(r); if (st === 'late') { c.late++; tot[mi].late++; } if (st === 'got') c.got++; }
+      const max = Math.max(1, ...[...M.values()].flatMap((a) => a.map((c) => c.b)));
+      const list = [...M.entries()].sort((a, b) => b[1].reduce((x, c) => x + c.b, 0) - a[1].reduce((x, c) => x + c.b, 0));
+      $('#planGrid').innerHTML = `<table class="plan"><thead><tr><th class="pl-k">${S.planBy === 'sup' ? 'ספק' : S.planBy === 'proj' ? 'פרויקט' : 'הזמנה'}</th>${MONTHS.map((m0, i) => `<th data-m="${i}" class="${i === S.planMonth ? 'on' : ''}">${m0}</th>`).join('')}<th>סה"כ</th></tr></thead>
+        <tbody>${list.map(([k, a]) => `<tr><th class="pl-k" title="${esc(k)}">${esc(k)}</th>${a.map((c, i) => `<td data-m="${i}" class="${c.b ? 'has' : ''}${c.late ? ' late' : ''}${c.got === c.b && c.b ? ' done' : ''}" style="--h:${(c.b / max).toFixed(3)}" title="${esc(k)} · ${MONTHS[i]}: ${c.b} באצ'ים, ${c.u} יח'${c.late ? ` · ${c.late} באיחור` : ''}">${c.b ? `<b>${c.b}</b><small>${fmtN(c.u)}</small>` : ''}</td>`).join('')}<td class="pl-t"><b>${a.reduce((x, c) => x + c.b, 0)}</b><small>${fmtN(a.reduce((x, c) => x + c.u, 0))}</small></td></tr>`).join('')}</tbody>
+        <tfoot><tr><th class="pl-k">סה"כ ${S.planYear}</th>${tot.map((c, i) => `<td data-m="${i}">${c.b ? `<b>${c.b}</b><small>${fmtN(c.u)}</small>` : ''}</td>`).join('')}<td class="pl-t"><b>${tot.reduce((x, c) => x + c.b, 0)}</b><small>${fmtN(tot.reduce((x, c) => x + c.u, 0))}</small></td></tr></tfoot></table>`;
+      $('#planGrid').querySelectorAll('[data-m]').forEach((c) => (c.onclick = () => { S.planMonth = +c.dataset.m; draw(); }));
+      const det = $('#planDet');
+      if (S.planMonth == null) { det.innerHTML = '<p class="muted pad">לחץ על חודש כדי לראות את כל הבאצ\'ים שמגיעים בו.</p>'; return; }
+      const mm = yr.filter((r) => +String(r.c.r_eta).slice(5, 7) - 1 === S.planMonth).sort((a, b) => String(a.c.r_eta).localeCompare(String(b.c.r_eta)));
+      det.innerHTML = `<header class="ph sticky-h"><h2>${MONTHS[S.planMonth]} ${S.planYear} · ${fmtN(mm.length)} באצ'ים</h2></header>${mm.length ? `<ul class="rlist">${mm.map((r) => `<li class="st-${D.receiptState(r)}"><span class="ship">${esc(r.c.r_ship)}</span><span class="rl-m">${esc(r.c.r_sup || '')} · ${esc(r.c.r_pn || '')} · ${esc(r.c.r_desc || '').slice(0, 40)}</span><b>${fmtN(D.numOf(r.c.r_qty) || 0)}</b><em>${esc(Grid.util.fmtDate(String(r.c.r_eta)))}</em></li>`).join('')}</ul>` : '<p class="muted pad">אין באצ\'ים בחודש הזה.</p>'}`;
+    };
+    v.innerHTML = `
+      <div class="toolbar plan-bar">
+        <div class="seg" role="group">${(years.length ? years : [thisY]).map((y) => `<button type="button" data-y="${y}" class="${y === S.planYear ? 'on' : ''}">${y}</button>`).join('')}</div>
+        <label class="field inline"><span>שורות לפי</span><select id="planBy"><option value="sup">ספק</option><option value="proj">פרויקט</option><option value="po">הזמנה</option></select></label>
+        <button class="btn btn-soft magnetic" id="planExp">${icon('download', 16)}<span>ייצוא לאקסל</span></button>
+      </div>
+      <section class="card panel plan-wrap"><div id="planGrid" class="plan-scroll"></div></section>
+      <section class="card panel" id="planDet"></section>`;
+    $('#planBy').value = S.planBy;
+    $('#planBy').onchange = (e) => { S.planBy = e.target.value; draw(); };
+    v.querySelectorAll('[data-y]').forEach((b) => (b.onclick = () => { S.planYear = +b.dataset.y; S.planMonth = null; renderReceiptPlan(v); }));
+    $('#planExp').onclick = () => {
+      const yr = rows.filter((r) => +String(r.c.r_eta).slice(0, 4) === S.planYear);
+      const keyOf = (r) => String((S.planBy === 'sup' ? r.c.r_sup : S.planBy === 'proj' ? r.c.r_proj : r.c.r_po) || '—').trim();
+      const M = new Map(); for (const r of yr) { const k = keyOf(r); if (!M.has(k)) M.set(k, new Array(12).fill(0)); M.get(k)[+String(r.c.r_eta).slice(5, 7) - 1] += D.numOf(r.c.r_qty) || 0; }
+      const u = D.me();
+      download(XlsxLite.writeXlsx([
+        { name: 'פריסה ' + S.planYear, title: `פריסת באצ'ים ${S.planYear} (יחידות)`, subtitle: `SHIP CODE SYSTEM · יוצא ${fmtDateTime(Date.now())}${u ? ' ע"י ' + u.first + ' ' + u.last : ''}`, header: ['', ...MONTHS, 'סה"כ'], rows: [...M.entries()].map(([k, a]) => [k, ...a.map((x) => x || ''), a.reduce((x, y) => x + y, 0)]), style: (ri, ci) => (ci === 0 ? 'bold' : null) },
+        { name: "באצ'ים " + S.planYear, title: `כל הבאצ'ים ${S.planYear}`, subtitle: 'SHIP CODE SYSTEM', header: ['SHIP CODE', 'מצב', 'ספק', "מס' הזמנה", 'שורה', 'מק"ט', 'תיאור', "יחידות", 'תאריך צפוי'], types: ['text', 'text', 'text', 'text', 'text', 'text', 'text', 'number', 'date'],
+          rows: yr.sort((a, b) => String(a.c.r_eta).localeCompare(String(b.c.r_eta))).map((r) => [r.c.r_ship, D.RSTATE[D.receiptState(r)].label, r.c.r_sup, r.c.r_po, r.c.r_line, r.c.r_pn, r.c.r_desc, D.numOf(r.c.r_qty) ?? '', r.c.r_eta]), style: (ri, ci, v0) => (ci === 0 ? 'bold' : ci === 1 ? ({ 'התקבל': 'good', 'באיחור': 'bad', 'בדרך': 'info' }[v0]) : null) },
+      ]), `פריסת-באצים-${S.planYear}.xlsx`);
+    };
+    draw();
+  }
+
+  /* ================= ספקים ================= */
+  function renderSuppliers(v) {
+    D.ensureSuppliersSchema(); D.syncSuppliers();
+    let stats = D.supplierStats();
+    v.innerHTML = `
+      <div class="toolbar">
+        <label class="search">${icon('search', 15)}<input type="search" id="q" placeholder="חיפוש ספק…"></label>
+        <div class="tb-group"><button class="btn btn-soft" id="addRow">${icon('plus', 16)}<span>ספק</span></button><button class="btn btn-soft" id="exp">${icon('download', 16)}<span>ייצוא</span></button></div>
+        <div class="tb-group"><button class="icon-btn" id="undo" aria-label="ביטול">${icon('undo', 17)}</button><button class="icon-btn" id="redo" aria-label="חזרה">${icon('redo', 17)}</button></div>
+        ${viewControls(1)}
+        <div class="chips" id="chips"></div>
+      </div>
+      <p class="muted sm-note sup-note">הרשימה נבנית לבד מגיליון מעקב האספקות. "קוד SHIP CODE" קובע את שלוש האותיות של הספק בקוד — אם ריק, נלקחות שלוש האותיות הראשונות בשם.</p>
+      <div class="grid-area" id="gridArea"></div>`;
+    const S2 = (r) => stats.get(D.norm(r.c.s_name)) || { pos: new Set(), lines: 0, open: 0, delayed: 0, done: 0, way: 0 };
+    const virt = [
+      { id: '_code', name: 'קוד בפועל', width: 118, type: 'text', virtual: true, order: 2.5, get: (r) => D.supplierCode(r.c.s_name) },
+      { id: '_pos', name: 'הזמנות', width: 106, type: 'number', virtual: true, order: 2.6, get: (r) => S2(r).pos.size },
+      { id: '_lines', name: 'שורות', width: 104, type: 'number', virtual: true, order: 2.7, get: (r) => S2(r).lines },
+      { id: '_open', name: 'פתוחות', width: 104, type: 'number', virtual: true, order: 2.8, get: (r) => S2(r).open },
+      { id: '_late', name: 'בעיכוב', width: 104, type: 'number', virtual: true, order: 2.85, get: (r) => S2(r).delayed },
+      { id: '_done', name: 'סופקו %', width: 108, type: 'text', virtual: true, order: 2.9, get: (r) => { const s0 = S2(r); return s0.lines ? Math.round((s0.done / s0.lines) * 100) + '%' : ''; } },
+      { id: '_way', name: "באצ'ים בדרך", width: 122, type: 'number', virtual: true, order: 2.95, get: (r) => S2(r).way },
+    ];
+    const g = new Grid($('#gridArea'), {
+      dataset: 'suppliers', label: 'ספקים', rowHeight, wrap: () => S.wrap, onZoom: zoomChanged, cellFont: () => S.view, onSearch: () => renderChips(),
+      readOnly: (col) => !(D.can('add') || D.can('admin')), canAdd: () => D.can('add') || D.can('admin'), canDel: () => D.can('admin'), canAdmin: () => D.can('admin'),
+      virtualCols: () => virt,
+      decorate: (row, col, val, txt) => (col.id === '_late' && +txt ? { cls: 'overdue' } : col.id === '_code' ? { html: `<span class="ship">${esc(txt)}</span>` } : col.virtual ? { cls: 'virtual' } : null),
+      onStats: (s0) => setStatus(statsText(s0)), onChange: () => { stats = D.supplierStats(); D.syncBatches(); renderTabs(); }, onFilter: () => renderChips(),
+      emptyHtml: '<div><b>אין עדיין ספקים</b><p>ייבא את גיליון מעקב האספקות בלשונית "הזמנות" — הספקים יופיעו כאן לבד.</p></div>',
+    });
+    S.grid = g; bindViewControls(g);
+    $('#q').addEventListener('input', debounce((e) => g.setSearch(e.target.value), 180));
+    $('#addRow').onclick = () => { g.appendRows(1); g.focus(); };
+    $('#exp').onclick = () => exportGrid(g, 'ספקים');
+    $('#undo').onclick = () => g.undo(); $('#redo').onclick = () => g.redo();
+  }
+
+  /* ================= גיליונות נוספים (מקובץ אקסל, ריק, 40 מנועים) ================= */
+  const ENGINE_COLS = () => [
+    { id: 'e_pn', name: 'מכלול', type: 'text', width: 170 }, { id: 'e_ok', name: 'תקין ✔', type: 'check', width: 84 },
+    { id: 'e_per', name: 'כמות למנוע', type: 'number', width: 104 }, { id: 'e_note', name: 'הערות', type: 'text', width: 200 },
+  ];
+  function addSheetMenu(anchor) {
+    if (!(D.can('add') || D.can('admin'))) return UI.toast('אין לך הרשאה להוסיף גיליונות.', 'info');
+    const r = anchor.getBoundingClientRect();
+    UI.menu(r.left, r.bottom + 6, [
+      { title: 'גיליון חדש' },
+      { label: 'מקובץ אקסל (בחירת גיליון)…', icon: 'upload', action: () => pickFile(EXCEL_ACCEPT, (f) => importSheetFile(f, null)) },
+      { label: 'טבלת 40 מנועים', icon: 'engine', action: () => { const sh = Store.addSheet('40 מנועים', 'engines', ENGINE_COLS()); Store.commit(); go('x:' + sh.id); } },
+      { label: 'גיליון ריק', icon: 'sheet', action: async () => { const n = await UI.prompt('גיליון ריק', 'שם הגיליון', 'גיליון חדש', 'יצירה'); if (!n) return; const sh = Store.addSheet(n, 'custom', [{ id: 'c' + Store.uid(), name: 'עמודה 1' }, { id: 'c' + Store.uid(), name: 'עמודה 2' }, { id: 'c' + Store.uid(), name: 'עמודה 3' }]); Store.commit(); go('x:' + sh.id); } },
+    ]);
+  }
+  /** ייבוא גיליון מקובץ: לגיליון חדש (sh=null) או לטבלה קיימת (החלפת התוכן) */
+  async function importSheetFile(file, target) {
+    const prog = UI.progress('קורא את ' + file.name);
+    let sheets;
+    try { sheets = await XlsxLite.readFile(file, (f, st, d) => prog.set(f * 0.98, st, d)); } catch (e) { prog.fail(); return UI.toast(e.message || 'לא הצלחתי לקרוא את הקובץ.', 'error', 8000); }
+    sheets = sheets.filter((x) => x.rows.some((r) => r && r.some((v) => v !== '' && v != null)));
+    await prog.done('הקובץ נקרא');
+    if (!sheets.length) return UI.toast('לא נמצאו נתונים בקובץ.', 'error');
+    const body = document.createElement('div'); body.className = 'import-dlg';
+    let si = 0;
+    const draw = () => {
+      const sh = sheets[si]; const hr = +(body.querySelector('[data-hr]')?.value ?? detectHeader(sh.rows));
+      const hs = headersOf(sh, hr); const data = sh.rows.slice(hr + 1).filter((r) => r && r.some((v) => v !== '' && v != null));
+      body.innerHTML = `<div class="imp-file">${icon('sheet', 18)}<b>${esc(file.name)}</b><span class="muted">${fmtN(data.length)} שורות · ${fmtN(hs.length)} עמודות</span></div>
+        <div class="grid3"><label class="field"><span>גיליון</span><select data-sheet>${sheets.map((x, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>שורת הכותרות</span><select data-hr>${sh.rows.slice(0, 20).map((r, i) => `<option value="${i}" ${i === hr ? 'selected' : ''}>שורה ${i + 1}: ${esc((r || []).filter((v) => v !== '' && v != null).slice(0, 3).join(' | ').slice(0, 50))}</option>`).join('')}</select></label>
+        ${target ? '' : `<label class="field"><span>שם הלשונית</span><input data-name value="${esc(sh.name)}"></label>`}</div>
+        <div class="preview"><table><thead><tr>${hs.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.slice(0, 5).map((r) => `<tr>${hs.map((_, i) => `<td>${esc(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      body.querySelector('[data-sheet]').onchange = (e) => { si = +e.target.value; body.innerHTML = ''; draw(); };
+      body.querySelector('[data-hr]').onchange = () => draw();
+    };
+    draw();
+    UI.modal({ title: target ? 'ייבוא לטבלה (החלפת התוכן)' : 'הוספת גיליון מקובץ אקסל', body, wide: true, actions: [{ label: 'ביטול' }, { label: target ? 'ייבוא' : 'הוספת הגיליון', primary: true, icon: 'upload', action: () => {
+      const sh = sheets[si]; const hr = +body.querySelector('[data-hr]').value; const hs = headersOf(sh, hr);
+      const data = sh.rows.slice(hr + 1).filter((r) => r && r.some((v) => v !== '' && v != null));
+      const keep = hs.map((h, i) => !(/^עמודה \d+$/.test(h) && !data.some((r) => r[i] !== '' && r[i] != null)));
+      const cols = hs.map((h, i) => (keep[i] ? { id: 'c' + Store.uid(), name: h, type: guessType(h, data.map((r) => r[i])), width: guessWidth(h, data.map((r) => r[i])) } : null));
+      let tid, sheetObj;
+      if (target) {
+        tid = target.tid; sheetObj = target.sh;
+        const ds = Store.db.datasets['x_' + tid];
+        for (const r of ds.rows) if (!r.deleted) { r.deleted = true; Store.touch(r); }
+        for (const c of ds.columns) if (!c.deleted && !(sheetObj.kind === 'engines' && /^e_/.test(c.id))) { c.deleted = true; Store.touch(c); }
+        let o = ds.columns.filter((c) => !c.deleted).length;
+        cols.forEach((c) => { if (c) { c.order = o++; Store.touch(c); ds.columns.push(c); } });
+      } else {
+        const name = (body.querySelector('[data-name]').value || sh.name).trim() || sh.name;
+        sheetObj = Store.addSheet(name, 'custom', cols.filter(Boolean)); tid = sheetObj.tables[0].id;
+      }
+      const ds = Store.db.datasets['x_' + tid];
+      let o = 0;
+      for (const line of data) {
+        const row = { id: Store.uid(), o: ++o, createdAt: Store.now(), c: {} };
+        cols.forEach((c, i) => { if (c) row.c[c.id] = line[i] ?? ''; });
+        Store.touch(row); ds.rows.push(row);
+      }
+      Store.commit();
+      UI.toast(`נקלטו ${fmtN(data.length)} שורות ו-${fmtN(cols.filter(Boolean).length)} עמודות`, 'ok');
+      S.sheetTable = tid; go('x:' + sheetObj.id);
+    } }] });
+  }
+  function sheetMenu(id, x, y) {
+    const sh = Store.sheets().find((q) => q.id === id); if (!sh) return;
+    UI.menu(x, y, [
+      { title: sh.name },
+      { label: 'שינוי שם…', icon: 'edit', action: async () => { const n = await UI.prompt('שינוי שם', 'שם הגיליון', sh.name); if (n) { sh.name = n; Store.touch(sh); Store.commit(); renderTabs(); renderMain(false); } } },
+      { label: 'מחיקת הגיליון', icon: 'trash', danger: true, disabled: !D.can('admin'), action: async () => {
+        if (!(await UI.confirm('מחיקת גיליון', `הגיליון "${sh.name}" וכל הטבלאות בו יימחקו.`, 'מחיקה', true))) return;
+        for (const t of sh.tables || []) { const ds = Store.db.datasets['x_' + t.id]; if (ds) for (const r of ds.rows) if (!r.deleted) { r.deleted = true; Store.touch(r); } }
+        sh.deleted = true; Store.touch(sh); Store.commit(); go('home');
+      } },
+    ]);
+  }
+  function renderSheetTab(main, sh, anim) {
+    const tables = sh.tables || [];
+    if (!tables.length) { Store.addTable(sh, 'טבלה 1', sh.kind === 'engines' ? ENGINE_COLS() : []); Store.commit(); }
+    let tid = tables.some((t) => t.id === S.sheetTable) ? S.sheetTable : (sh.tables[0] || {}).id;
+    S.sheetTable = tid;
+    const eng = sh.kind === 'engines';
+    main.innerHTML = `
+      <div class="view-head">
+        <div class="vh-title">${icon(eng ? 'engine' : 'sheet', 22)}<h1>${esc(sh.name)}</h1></div>
+        <div class="seg sub" role="tablist">${sh.tables.map((t) => `<button type="button" role="tab" data-tbl="${t.id}" class="${t.id === tid ? 'on' : ''}">${icon('table', 15)}<span>${esc(t.name)}</span></button>`).join('')}
+          <button type="button" class="add-tbl" id="addTbl" title="טבלה חדשה בגיליון">${icon('plus', 15)}<span>טבלה</span></button></div>
+      </div>
+      <div class="view${anim ? ' enter' : ' static'}" id="view">
+        <div class="toolbar">
+          <label class="search">${icon('search', 15)}<input type="search" id="q" placeholder="חיפוש בטבלה…"></label>
+          ${eng ? `<label class="eng-n">${icon('engine', 16)}<span>מספר מנועים</span><input type="number" id="engN" min="1" value="${esc(sh.engines || 40)}" dir="ltr"></label>` : ''}
+          <div class="tb-group">
+            <button class="btn btn-soft" id="addRow">${icon('plus', 16)}<span>שורה</span></button>
+            <button class="btn btn-soft" id="addCol">${icon('columns', 16)}<span>עמודה</span></button>
+            <button class="btn btn-soft" id="imp">${icon('upload', 16)}<span>ייבוא</span></button>
+            <button class="btn btn-soft" id="exp">${icon('download', 16)}<span>ייצוא</span></button>
+          </div>
+          <div class="tb-group"><button class="icon-btn" id="undo" aria-label="ביטול">${icon('undo', 17)}</button><button class="icon-btn" id="redo" aria-label="חזרה">${icon('redo', 17)}</button><button class="icon-btn" id="del" title="מחיקת שורות מסומנות" aria-label="מחיקה">${icon('trash', 17)}</button></div>
+          ${viewControls(1)}
+          <div class="chips" id="chips"></div>
+        </div>
+        ${eng ? '<p class="muted sm-note sup-note">מקלידים מק"ט בעמודה "מכלול" (ובעמודה "כמות למנוע" כמה יחידות נכנסות למנוע אחד — ברירת מחדל 1) — הזמנה, מ.א עדכני, ספק, סופק, יתרה וחורגת/חסרה נמשכים לבד מגיליון מעקב האספקות.</p>' : ''}
+        <div class="grid-area" id="gridArea"></div>
+      </div>`;
+    main.querySelectorAll('[data-tbl]').forEach((b) => {
+      b.onclick = () => { S.sheetTable = b.dataset.tbl; renderMain(false); };
+      b.oncontextmenu = (e) => { e.preventDefault(); const t = sh.tables.find((x) => x.id === b.dataset.tbl);
+        UI.menu(e.clientX, e.clientY, [{ title: t.name }, { label: 'שינוי שם…', icon: 'edit', action: async () => { const n = await UI.prompt('שינוי שם', 'שם הטבלה', t.name); if (n) { t.name = n; Store.touch(sh); Store.commit(); renderMain(false); } } },
+          { label: 'מחיקת הטבלה', icon: 'trash', danger: true, disabled: sh.tables.length < 2 || !D.can('admin'), action: async () => { if (!(await UI.confirm('מחיקת טבלה', `הטבלה "${t.name}" תימחק.`, 'מחיקה', true))) return; const ds = Store.db.datasets['x_' + t.id]; if (ds) for (const r of ds.rows) if (!r.deleted) { r.deleted = true; Store.touch(r); } sh.tables = sh.tables.filter((x) => x.id !== t.id); Store.touch(sh); Store.commit(); S.sheetTable = null; renderMain(false); } }]); };
+    });
+    $('#addTbl').onclick = async () => { const n = await UI.prompt('טבלה חדשה', 'שם הטבלה', eng ? 'מנועים ' + (sh.tables.length + 1) : 'טבלה ' + (sh.tables.length + 1), 'יצירה'); if (!n) return; S.sheetTable = Store.addTable(sh, n, eng ? ENGINE_COLS() : [{ id: 'c' + Store.uid(), name: 'עמודה 1' }, { id: 'c' + Store.uid(), name: 'עמודה 2' }]); Store.commit(); renderMain(false); };
+    const ds = 'x_' + tid;
+    if (!Store.db.datasets[ds]) Store.db.datasets[ds] = { columns: eng ? ENGINE_COLS().map((c, i) => Store.touch(Object.assign({ order: i }, c))) : [], rows: [] };
+    let idx = eng ? D.partIndex() : null;
+    const calc = new Map();
+    const C = (r) => { let x = calc.get(r.id); if (!x || x.k !== r.updatedAt) { x = D.engineCalc(r, idx, +sh.engines || 40); x.k = r.updatedAt; calc.set(r.id, x); } return x; };
+    const at = (id, d) => { const c = Store.columns(ds).find((x) => x.id === id); return c ? c.order + d : 50 + d; };
+    const virt = eng ? [
+      { id: '_po', name: "מס' הזמנה", width: 150, type: 'text', virtual: true, get: (r) => C(r).pos, o: ['e_pn', 0.1] },
+      { id: '_due', name: 'מ.א עדכני', width: 110, type: 'date', virtual: true, get: (r) => C(r).due, o: ['e_pn', 0.2] },
+      { id: '_sup', name: 'ספק', width: 170, type: 'text', virtual: true, get: (r) => C(r).sup, o: ['e_pn', 0.3] },
+      { id: '_req', name: 'דרוש', width: 84, type: 'number', virtual: true, get: (r) => C(r).required ?? '', o: ['e_ok', 0.1] },
+      { id: '_got', name: 'סופק', width: 84, type: 'number', virtual: true, get: (r) => (C(r).n ? C(r).supplied : ''), o: ['e_ok', 0.2] },
+      { id: '_bal', name: 'יתרה', width: 84, type: 'number', virtual: true, get: (r) => C(r).balance ?? '', o: ['e_ok', 0.3] },
+      { id: '_diff', name: 'חורגת / חסרה (כמות למנוע × מנועים)', width: 170, type: 'number', virtual: true, get: (r) => C(r).diff ?? '', o: ['e_ok', 0.4] },
+      { id: '_qst', name: 'סטטוס כמות', width: 120, type: 'text', virtual: true, get: (r) => C(r).status, o: ['e_ok', 0.5] },
+    ] : [];
+    const g = new Grid($('#gridArea'), {
+      dataset: ds, label: sh.name, rowHeight, wrap: () => S.wrap, onZoom: zoomChanged, cellFont: () => S.view, onSearch: () => renderChips(),
+      readOnly: () => !(D.can('add') || D.can('admin')), canAdd: () => D.can('add') || D.can('admin'), canDel: () => D.can('add') || D.can('admin'), canAdmin: () => D.can('add') || D.can('admin'),
+      virtualCols: () => { virt.forEach((x) => (x.order = at(x.o[0], x.o[1]))); return virt; },
+      decorate: (row, col, val, txt) => {
+        if (col.id === '_qst' && txt) { const cls = txt === 'תקין' ? 'supplied' : /^חורג/.test(txt) ? 'closed' : 'delayed'; return { cls: 'has-chip', html: `<span class="chip c-${cls}">${esc(txt)}</span>` }; }
+        if (col.id === '_diff' && txt !== '') return { cls: +val < 0 ? 'qs qs-none' : +val > 0 ? 'qs qs-part' : 'qs qs-full' };
+        if (col.id === '_got' && txt !== '') { const x = C(row); return { cls: x.required != null && x.supplied >= x.required ? 'qs qs-full' : x.supplied > 0 ? 'qs qs-part' : 'qs qs-none' }; }
+        if (col.virtual) return { cls: 'virtual' };
+        return null;
+      },
+      onStats: (s0) => setStatus(statsText(s0)), onChange: () => { calc.clear(); }, onFilter: () => renderChips(),
+      emptyHtml: eng ? '<div><b>הטבלה ריקה</b><p>לחץ "שורה" והקלד מק"ט ו"כמות למנוע". שאר העמודות יתמלאו לבד מגיליון מעקב האספקות. אפשר גם להוסיף עמודות משלך.</p></div>' : '<div><b>הטבלה ריקה</b><p>הוסף שורות ועמודות, או ייבא גיליון מקובץ אקסל.</p></div>',
+    });
+    S.grid = g; bindViewControls(g);
+    $('#q').addEventListener('input', debounce((e) => g.setSearch(e.target.value), 180));
+    $('#addRow').onclick = () => { g.appendRows(1); g.focus(); };
+    $('#addCol').onclick = () => g.addColumn(g.cols.length - 1, 1);
+    $('#imp').onclick = () => pickFile(EXCEL_ACCEPT, (f) => importSheetFile(f, { sh, tid }));
+    $('#exp').onclick = () => exportGrid(g, sh.name + ' - ' + (sh.tables.find((t) => t.id === tid) || {}).name);
+    $('#undo').onclick = () => g.undo(); $('#redo').onclick = () => g.redo(); $('#del').onclick = () => g.deleteSelectedRows();
+    const en = $('#engN'); if (en) en.onchange = () => { sh.engines = Math.max(1, +en.value || 40); Store.touch(sh); Store.commit(); calc.clear(); g.refresh(true); };
+    const m0 = main.querySelector('.view-head'); m0 && magnetize(m0);
+    g.focus();
   }
 
   /* ================= ייצוא דשבורדים לאקסל (מעוצב) ================= */
@@ -2080,12 +2447,50 @@
     const bpa = D.bomProgressAll();
     const done = s.supplied + s.closed; const active = s.total - s.cancelled;
     const delivery = active ? done / active : 0;
+    const rcv = D.receiptStats(Store.rows('receipts'));
     v.innerHTML = `
+      ${homeHero(s, rcv)}
       ${hero({ color: '#7E57B0', headline: `${ps.length} פרויקטים · ${fmtN(s.notDone)} הזמנות פתוחות`, meta: `${fmtN(s.total)} הזמנות · ${fmtN(bpa.count)} מק"טים ב-BOM · ${fmtN(s.delayed)} דורשות טיפול`, meter: ['התקדמות אספקה', delivery], rings: [[delivery, 'var(--st-supplied)', 'אספקות הושלמו'], [bpa.overall, '#8FB3FF', bpa.count ? 'השלמת BOM' : 'אין BOM עדיין']] })}
       ${!orders.length || !Store.rows('bom').length ? onboard() : ''}
       ${kpiCards(ordersKpis(s), s.total)}
       <div class="pgrid">${ps.map((p, i) => projectCard(p, i)).join('')}</div>`;
-    bindKpiToOrders(v, 'main'); bindOnboard(v); bindCommon(v);
+    bindKpiToOrders(v, 'main'); bindOnboard(v); bindCommon(v); bindHomeHero(v);
+  }
+  /* ---------- פתיחה: מנוע תלת-ממדי בתאורת סטודיו, ברוחב מלא ---------- */
+  function engine3d() {
+    const N = 36; let panels = '', blades = '';
+    for (let i = 0; i < N; i++) panels += `<i style="--a:${(360 / N) * i}deg"></i>`;
+    for (let i = 0; i < 18; i++) blades += `<b style="--a:${20 * i}deg"></b>`;
+    return `<div class="eng3d" aria-hidden="true"><div class="eng-rig"><div class="nacelle">${panels}</div><div class="lip"></div><div class="fan">${blades}</div><div class="spinner"></div><div class="core-glow"></div></div><div class="eng-floor"></div></div>`;
+  }
+  function homeHero(s, rcv) {
+    const u = D.me();
+    const hrs = new Date().getHours();
+    const hi = hrs < 12 ? 'בוקר טוב' : hrs < 18 ? 'צהריים טובים' : 'ערב טוב';
+    return `<section class="home-hero bleed">
+      <div class="studio" aria-hidden="true"><span class="key"></span><span class="rim"></span><span class="fill"></span><span class="softbox"></span></div>
+      <div class="hh-text">
+        <p class="hh-hi">${hi}${u ? ', ' + esc(u.first) : ''}</p>
+        <h2 class="hh-title">מעקב הזמנות<br>ושילוח רכש</h2>
+        <div class="hh-stats">
+          <div><b>${fmtN(s.notDone)}</b><span>הזמנות פתוחות</span></div>
+          <div><b>${fmtN(s.delayed)}</b><span>בעיכוב</span></div>
+          <div><b>${fmtN(rcv.week)}</b><span>באצ'ים השבוע</span></div>
+        </div>
+        <div class="hh-act"><button class="btn btn-primary magnetic" data-go="main">${icon('table', 16)}<span>לטבלת ההזמנות</span></button><button class="btn btn-soft magnetic" data-go="recv">${icon('truck', 16)}<span>SHIP CODE</span></button></div>
+      </div>
+      <div class="hh-stage">${engine3d()}</div>
+    </section>`;
+  }
+  function bindHomeHero(v) {
+    const h = v.querySelector('.home-hero'); if (!h) return;
+    h.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
+    const rig = h.querySelector('.eng-rig');
+    if (rig && !matchMedia('(prefers-reduced-motion: reduce)').matches) h.addEventListener('pointermove', (e) => {
+      const r = h.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+      rig.style.setProperty('--ry', (x * 26).toFixed(1) + 'deg'); rig.style.setProperty('--rx', (-y * 14).toFixed(1) + 'deg');
+      h.style.setProperty('--lx', (50 + x * 30) + '%'); h.style.setProperty('--ly', (30 + y * 20) + '%');
+    });
   }
   function projectCard(p, i) {
     const s = D.stats(D.projectRows(p), S.newDays);

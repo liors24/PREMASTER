@@ -185,7 +185,10 @@
     }
     /** flash=true: שורות שעודכנו ע"י משתמש אחר מהבהבות לרגע */
     refresh(keepOrder = false, flash = false) {
-      const allCols = Store.columns(this.ds).concat(this.o.virtualCols ? this.o.virtualCols() : []);
+      const vcs = this.o.virtualCols ? this.o.virtualCols() : [];
+      const allCols = Store.columns(this.ds).concat(vcs);
+      // עמודות מחושבות עם מיקום (order) משתלבות בין העמודות הרגילות
+      if (vcs.some((v) => v.order != null)) allCols.sort((a, b) => (a.order ?? 1e6) - (b.order ?? 1e6));
       this.allCols = allCols;
       this.cols = allCols.filter((c) => !c.hidden);
       let rows = this.baseRows();

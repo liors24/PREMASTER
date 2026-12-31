@@ -70,13 +70,20 @@
   function defaultReceiptColumns() {
     const C = (id, name, type, width, order) => ({ id, name, type, width, order, updatedAt: 1 });
     return [
-      C('r_ship', 'SHIP CODE', 'text', 150, 0), C('r_recv', 'התקבל', 'check', 96, 1), C('r_po', "מס' הזמנה", 'text', 120, 2),
-      C('r_line', 'שורה', 'text', 76, 3), C('r_pn', 'מק"ט', 'text', 150, 4), C('r_desc', 'תיאור', 'text', 220, 5),
-      C('r_sup', 'שם ספק', 'text', 170, 6), C('r_proj', 'פרויקט', 'text', 110, 7), C('r_ordqty', 'כמות בהזמנה', 'number', 100, 8),
-      C('r_qty', 'כמות במשלוח', 'number', 100, 9), C('r_eta', 'תאריך הגעה צפוי', 'date', 130, 10), C('r_doc', 'תעודת משלוח', 'text', 130, 11),
-      C('r_rdate', 'תאריך קבלה', 'date', 120, 12), C('r_rby', 'נקלט ע"י', 'text', 130, 13), C('r_loc', 'מיקום במחסן', 'text', 120, 14),
-      C('r_note', 'הערות', 'text', 220, 15),
+      C('r_ship', 'SHIP CODE', 'text', 230, 0), C('r_recv', 'התקבל', 'check', 96, 1), C('r_sup', 'שם ספק', 'text', 170, 2),
+      C('r_po', "מס' הזמנה", 'text', 120, 3), C('r_line', 'שורה', 'text', 76, 4), C('r_split', 'פיצול', 'text', 76, 5),
+      C('r_pn', 'מק"ט', 'text', 150, 6), C('r_desc', 'תיאור', 'text', 220, 7), C('r_proj', 'פרויקט', 'text', 110, 8),
+      C('r_ordqty', 'כמות בשורה', 'number', 100, 9), C('r_bno', "באץ'", 'number', 76, 10), C('r_qty', "יחידות בבאץ'", 'number', 104, 11),
+      C('r_from', 'מיחידה', 'number', 84, 12), C('r_to', 'עד יחידה', 'number', 84, 13), C('r_eta', 'תאריך הגעה צפוי', 'date', 130, 14),
+      C('r_doc', 'תעודת משלוח', 'text', 130, 15), C('r_rdate', 'תאריך קבלה', 'date', 120, 16), C('r_rby', 'נקלט ע"י', 'text', 130, 17),
+      C('r_loc', 'מיקום במחסן', 'text', 120, 18), C('r_note', 'הערות', 'text', 220, 19),
     ];
+  }
+  const touch = (rec) => { rec.updatedAt = now(); rec.by = (typeof sessionUser === 'function' ? sessionUser() : ''); return rec; };
+  function defaultSupplierColumns() {
+    const C = (id, name, type, width, order) => ({ id, name, type, width, order, updatedAt: 1 });
+    return [C('s_name', 'שם ספק', 'text', 220, 0), C('s_no', "מס' ספק", 'text', 100, 1), C('s_code', 'קוד SHIP CODE', 'text', 120, 2),
+      C('s_contact', 'איש קשר', 'text', 150, 3), C('s_phone', 'טלפון', 'text', 130, 4), C('s_email', 'מייל', 'text', 200, 5), C('s_note', 'הערות', 'text', 240, 6)];
   }
   function emptyDb() {
     return {
@@ -87,7 +94,9 @@
         orders: { columns: [], rows: [] },
         bom: { columns: defaultBomColumns(), rows: [] },
         receipts: { columns: defaultReceiptColumns(), rows: [] },
+        suppliers: { columns: defaultSupplierColumns(), rows: [] },
       },
+      sheets: [],
       settings: { mapping: {}, statusMap: {}, bomMapping: { project: 'b_proj', assembly: 'b_asm', part: 'b_pn', desc: 'b_desc', qty: 'b_qty' }, updatedAt: 0 },
     };
   }
@@ -109,6 +118,7 @@
     const out = emptyDb();
     out.users = mergeList(local.users, remote.users);
     out.projects = mergeList(local.projects, remote.projects);
+    out.sheets = mergeList(local.sheets, remote.sheets);
     for (const k of new Set([...Object.keys(local.datasets || {}), ...Object.keys(remote.datasets || {})])) {
       const L = (local.datasets || {})[k] || { columns: [], rows: [] };
       const R = (remote.datasets || {})[k] || { columns: [], rows: [] };
@@ -138,7 +148,7 @@
     return list;
   }
   function scrubDb(db) {
-    scrub(db.users || []); scrub(db.projects || []);
+    scrub(db.users || []); scrub(db.projects || []); scrub(db.sheets || []);
     for (const k of Object.keys(db.datasets || {})) { scrub(db.datasets[k].columns); scrub(db.datasets[k].rows); }
     return db;
   }
@@ -772,6 +782,22 @@
     siteRepo,
     fetchAccess,
     receiptDefaults: defaultReceiptColumns,
+    supplierDefaults: defaultSupplierColumns,
+    sheets() { return (state.db.sheets || []).filter((x) => !x.deleted).sort((a, b) => (a.order || 0) - (b.order || 0)); },
+    /** גיליון חדש: כל טבלה בו היא dataset נפרד (x_<id>) */
+    addSheet(name, kind, columns) {
+      const t = now(); const id = uid();
+      const tid = uid();
+      const sh = { id, name, kind: kind || 'custom', order: (state.db.sheets || []).length + 1, tables: [{ id: tid, name: kind === 'engines' ? '40 מנועים' : 'טבלה 1' }], engines: 40, createdAt: t };
+      touch(sh); (state.db.sheets ||= []).push(sh);
+      state.db.datasets['x_' + tid] = { columns: (columns || []).map((c, i) => touch(Object.assign({ order: i, width: 140, type: 'text' }, c))), rows: [] };
+      return sh;
+    },
+    addTable(sh, name, columns) {
+      const tid = uid(); sh.tables = [...(sh.tables || []), { id: tid, name }]; touch(sh);
+      state.db.datasets['x_' + tid] = { columns: (columns || []).map((c, i) => touch(Object.assign({ order: i, width: 140, type: 'text' }, c))), rows: [] };
+      return tid;
+    },
     get isFolder() { return !!(state.cfg && state.cfg.mode === 'folder'); },
     get folderName() { return dirHandle ? dirHandle.name : ''; },
     /** בחירת תיקייה (פעם ראשונה / החלפה) או אישור גישה מחדש — חייב לבוא מלחיצה של המשתמש */
@@ -856,7 +882,7 @@
 
     /* ---------- פרויקטים ---------- */
     projects() { return state.db.projects.filter((p) => !p.deleted).sort((a, b) => a.order - b.order); },
-    isUnlocked(pid) { try { return (JSON.parse(sessionStorage.getItem('pt.unlocked')) || []).includes(pid); } catch { return false; } },
+    isUnlocked() { return true; }, // גישה חופשית לכל ההזמנות — בלי סיסמת לשונית
     unlock(pid) { const s = new Set(JSON.parse(sessionStorage.getItem('pt.unlocked') || '[]')); s.add(pid); sessionStorage.setItem('pt.unlocked', JSON.stringify([...s])); },
 
     /* ---------- ייבוא/ייצוא גיבוי ---------- */
