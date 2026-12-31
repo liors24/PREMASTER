@@ -445,20 +445,64 @@
   /* ================= מעטפת ================= */
   /* ---------- פלטת צבעים (3 צבעים), לבחירת המשתמש ---------- */
   const PALETTES = [
+    { id: 'ink', name: 'פחם וחלודה', c: ['#1D1F21', '#ECE9E4', '#A63F24'] },
     { id: 'aero', name: 'תעופה', c: ['#2F5BD3', '#0E9F9A', '#F2A93B'] },
     { id: 'dusk', name: 'דמדומים', c: ['#5B4BDB', '#E0548A', '#8FD14F'] },
     { id: 'forest', name: 'יער', c: ['#1F7A55', '#B8935A', '#E4664A'] },
-    { id: 'royal', name: 'מלכותי', c: ['#6A3FC1', '#2FA7D0', '#E8B23A'] },
-    { id: 'steel', name: 'פלדה', c: ['#2E4A62', '#6D8BA8', '#E07A3F'] },
+    { id: 'graphite', name: 'גרפיט', c: ['#2B3440', '#D9DEE3', '#E0A317'] },
+    { id: 'wine', name: 'בורדו', c: ['#2A1A1F', '#EFE6DA', '#7A1F3D'] },
   ];
+  const PAL_KEY = 'pt.palette2';
   const hex2rgb = (h) => { const n = parseInt(String(h).replace('#', ''), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
-  const shade = (h, k) => { const [r, g, b] = hex2rgb(h); const f = (x) => Math.max(0, Math.min(255, Math.round(k < 0 ? x * (1 + k) : x + (255 - x) * k))); return '#' + [f(r), f(g), f(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); };
-  function getPalette() { try { const p = JSON.parse(localStorage.getItem('pt.palette')); if (p && Array.isArray(p.c) && p.c.length === 3) return p; } catch { /* */ } return PALETTES[0]; }
+  const rgb2hex = (a) => '#' + a.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+  const mix = (a, b, t) => { const A = hex2rgb(a), B = hex2rgb(b); return rgb2hex(A.map((x, i) => x + (B[i] - x) * t)); };
+  const shade = (h, k) => (k < 0 ? mix(h, '#000000', -k) : mix(h, '#FFFFFF', k));
+  const rgba = (h, a) => `rgba(${hex2rgb(h).join(',')}, ${a})`;
+  const lum = (h) => { const [r, g, b] = hex2rgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  function getPalette() { try { const p = JSON.parse(localStorage.getItem(PAL_KEY)); if (p && Array.isArray(p.c) && p.c.length === 3) return p; } catch { /* */ } return PALETTES[0]; }
+  /** כל צבעי האפליקציה נגזרים משלושת הצבעים — לבהיר ולכהה בנפרד */
+  function paletteTokens(p, dark) {
+    const c = p.c.map((x) => String(x).toUpperCase());
+    const byL = [...c].sort((a, b) => lum(a) - lum(b));
+    const neutral = lum(byL[0]) < 0.06 && lum(byL[2]) > 0.55; // צבע כהה + צבע בהיר = דיו ונייר
+    const ink = neutral ? byL[0] : '#15202B', paper = neutral ? byL[2] : '#EDF0F4';
+    const accent = neutral ? c.find((x) => x !== byL[0] && x !== byL[2]) || c[2] : c[0];
+    const T = {};
+    if (!dark) {
+      Object.assign(T, { bg: paper, surface: mix(paper, '#FFFFFF', 0.6), 'surface-2': mix(paper, '#FFFFFF', 0.35), 'surface-3': mix(paper, ink, 0.05),
+        ink, 'ink-2': mix(ink, paper, 0.32), 'ink-3': mix(ink, paper, 0.52), line: mix(paper, ink, 0.16), 'line-2': mix(paper, ink, 0.09), track: mix(paper, ink, 0.13),
+        night: neutral ? ink : mix(accent, '#0E1A2C', 0.55), 'night-2': neutral ? mix(ink, accent, 0.22) : mix(c[1], '#0E1A2C', 0.6),
+        accent, 'accent-2': shade(accent, -0.22), 'accent-soft': mix(accent, paper, 0.86), sel: rgba(accent, 0.1), 'sel-line': accent,
+        c1: neutral ? ink : c[0], c2: neutral ? mix(ink, accent, 0.45) : c[1], c3: neutral ? accent : c[2],
+        glass: rgba(mix(paper, '#FFFFFF', 0.7), 0.55), 'glass-2': rgba(mix(paper, '#FFFFFF', 0.5), 0.72), 'glass-line': 'rgba(255,255,255,.65)', odd: rgba(ink, 0.03), rh: rgba(mix(paper, '#FFFFFF', 0.4), 0.7),
+        'glass-shadow': `0 1px 0 rgba(255,255,255,.6) inset, 0 20px 44px -28px ${rgba(ink, 0.45)}`, 'hero-a': mix(paper, '#FFFFFF', 0.4), 'hero-b': mix(paper, ink, 0.08) });
+    } else {
+      const base = neutral ? ink : '#101B2A';
+      const fg = neutral ? paper : '#E4ECF5';
+      const acc = lum(accent) < 0.12 ? shade(accent, 0.3) : accent;
+      Object.assign(T, { bg: shade(base, -0.25), surface: mix(base, fg, 0.05), 'surface-2': mix(base, fg, 0.085), 'surface-3': mix(base, fg, 0.12),
+        ink: fg, 'ink-2': mix(fg, base, 0.3), 'ink-3': mix(fg, base, 0.5), line: mix(base, fg, 0.17), 'line-2': mix(base, fg, 0.11), track: mix(base, fg, 0.15),
+        night: shade(base, -0.35), 'night-2': neutral ? mix(base, acc, 0.2) : mix(acc, base, 0.7),
+        accent: shade(acc, 0.18), 'accent-2': shade(acc, 0.4), 'accent-soft': rgba(acc, 0.18), sel: rgba(acc, 0.18), 'sel-line': shade(acc, 0.25),
+        c1: neutral ? acc : c[0], c2: neutral ? shade(acc, -0.25) : c[1], c3: neutral ? shade(acc, 0.35) : c[2],
+        glass: rgba(mix(base, fg, 0.06), 0.55), 'glass-2': rgba(mix(base, fg, 0.1), 0.75), 'glass-line': 'rgba(255,255,255,.08)', odd: 'rgba(255,255,255,.03)', rh: rgba(mix(base, fg, 0.1), 0.65),
+        'glass-shadow': '0 1px 0 rgba(255,255,255,.05) inset, 0 20px 44px -28px rgba(0,0,0,.7)', 'hero-a': mix(base, acc, 0.12), 'hero-b': shade(base, -0.2) });
+    }
+    for (const k of ['c1', 'c2', 'c3']) T[k + '-rgb'] = hex2rgb(T[k]).join(',');
+    return T;
+  }
   function applyPalette(p = getPalette()) {
-    const [a, b, c] = p.c; const R = document.documentElement.style;
-    R.setProperty('--accent', a); R.setProperty('--accent-2', shade(a, -0.22)); R.setProperty('--accent-soft', shade(a, 0.88));
-    R.setProperty('--c1', a); R.setProperty('--c2', b); R.setProperty('--c3', c);
-    R.setProperty('--c1-rgb', hex2rgb(a).join(',')); R.setProperty('--c2-rgb', hex2rgb(b).join(',')); R.setProperty('--c3-rgb', hex2rgb(c).join(','));
+    const T = paletteTokens(p, document.documentElement.dataset.theme === 'dark');
+    const R = document.documentElement.style;
+    for (const [k, v] of Object.entries(T)) R.setProperty('--' + k, v);
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', T.bg);
+  }
+  new MutationObserver(() => applyPalette()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  function setMode(m) {
+    if (!m) return;
+    if (m === 'auto') { localStorage.removeItem('pt.theme'); Theme.apply(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
+    else { localStorage.setItem('pt.theme', m); Theme.apply(m); }
+    if (!isGridView()) setTimeout(() => renderMain(false), 10);
   }
   function paletteDialog() {
     const cur = getPalette(); const sel = { id: cur.id, c: [...cur.c] };
@@ -467,12 +511,15 @@
       body.innerHTML = `<div class="pal-list">${PALETTES.map((p) => `<button type="button" class="pal${sel.id === p.id ? ' on' : ''}" data-p="${p.id}">${p.c.map((x) => `<i style="background:${x}"></i>`).join('')}<span>${p.name}</span></button>`).join('')}</div>
         <p class="muted sm-note">או בחר שלושה צבעים משלך — ראשי, משני והדגשה:</p>
         <div class="pal-custom">${sel.c.map((x, i) => `<label><input type="color" value="${x}" data-i="${i}"><span>${['ראשי', 'משני', 'הדגשה'][i]}</span></label>`).join('')}</div>
-        <div class="pal-prev"><button class="btn btn-primary" type="button">כפתור ראשי</button><span class="chip" style="background:color-mix(in srgb, ${sel.c[1]} 18%, transparent);color:${shade(sel.c[1], -0.35)}">משני</span><span class="chip" style="background:color-mix(in srgb, ${sel.c[2]} 22%, transparent);color:${shade(sel.c[2], -0.4)}">הדגשה</span></div>`;
+        <p class="muted sm-note">מצב תצוגה:</p>
+        <div class="seg pal-mode">${[['auto', 'לפי המחשב'], ['light', 'בהיר'], ['dark', 'כהה']].map(([k, l]) => `<button type="button" data-mode="${k}" class="${(localStorage.getItem('pt.theme') || 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${(() => { const T = paletteTokens(sel, document.documentElement.dataset.theme === 'dark'); return `<div class="pal-prev" style="background:${T.bg};color:${T.ink};border-color:${T.line}"><button class="btn btn-primary" type="button" style="background:${T.c1} !important;color:${lum(T.c1) > 0.5 ? T.night : '#fff'}">כפתור ראשי</button><span class="chip" style="background:${rgba(T.accent, 0.16)};color:${T['accent-2']}">הדגשה</span><span style="padding:8px 14px;border-radius:12px;background:${T.surface};border:1px solid ${T.line}">כרטיס</span><span style="color:${T['ink-3']}">טקסט משני</span></div>`; })()}`;
       body.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => { const p = PALETTES.find((x) => x.id === b.dataset.p); sel.id = p.id; sel.c = [...p.c]; applyPalette(sel); draw(); }));
+      body.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { body.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('on', x === b)); }));
       body.querySelectorAll('[data-i]').forEach((inp) => (inp.oninput = () => { sel.c[+inp.dataset.i] = inp.value; sel.id = 'custom'; applyPalette(sel); body.querySelectorAll('.pal').forEach((x) => x.classList.remove('on')); }));
     };
     draw();
-    UI.modal({ title: 'פלטת צבעים', body, actions: [{ label: 'ביטול', action: () => applyPalette() }, { label: 'שמירה', primary: true, action: () => { localStorage.setItem('pt.palette', JSON.stringify(sel)); applyPalette(sel); UI.toast('הפלטה נשמרה', 'ok'); } }] });
+    UI.modal({ title: 'פלטת צבעים', body, actions: [{ label: 'ביטול', action: () => applyPalette() }, { label: 'שמירה', primary: true, action: () => { localStorage.setItem(PAL_KEY, JSON.stringify(sel)); setMode(body.querySelector('[data-mode].on')?.dataset.mode); applyPalette(sel); UI.toast('הפלטה נשמרה', 'ok'); } }] });
   }
   /* ---------- כפתורים מגנטיים + גלילה חלקה ---------- */
   function magnetize() { /* מטופל גלובלית */ }

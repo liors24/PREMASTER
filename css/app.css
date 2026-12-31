@@ -1448,9 +1448,9 @@ html { scroll-behavior: smooth; }
 h1, .vh-title h1, .hero h2, .hh-title, .kpi b, .imp-sum b, .hh-stats b, .ph h2, .gate-caption b { font-family: var(--display); font-weight: 400; letter-spacing: .01em; }
 .vh-title h1 { font-size: 30px; }
 /* הרקע הדינמי מקבל את צבעי הפלטה */
-.bg-orbs i:nth-child(1) { --oc: rgba(var(--c1-rgb), .55) !important; }
-.bg-orbs i:nth-child(2) { --oc: rgba(var(--c2-rgb), .45) !important; }
-.bg-orbs i:nth-child(3) { --oc: rgba(var(--c3-rgb), .4) !important; }
+.bg-orbs i:nth-child(1) { --oc: rgba(var(--c3-rgb), .22) !important; }
+.bg-orbs i:nth-child(2) { --oc: rgba(var(--c2-rgb), .16) !important; }
+.bg-orbs i:nth-child(3) { --oc: rgba(var(--c3-rgb), .14) !important; }
 .grid-mark svg, .brand .logo-fan { color: var(--c1) !important; }
 :root[data-theme="dark"] .grid-mark svg { color: color-mix(in srgb, var(--c1) 60%, white) !important; }
 
@@ -1590,3 +1590,65 @@ table.plan tfoot td, table.plan tfoot th { position: sticky; bottom: 0; backgrou
 .main.is-home .home-hero.bleed { margin: 0 -20px 18px; }
 table.plan td:not(.has):not(.done) { background: transparent; }
 .hero { background: linear-gradient(135deg, color-mix(in srgb, var(--c1) 50%, #0E1A2C), color-mix(in srgb, var(--c2) 30%, #0E1A2C)) !important; }
+
+/* =========================================================
+   שכבת ערכת צבעים: הכול נגזר מ-3 צבעי הפלטה (JS: paletteTokens)
+   זכוכית בינונית לכרטיסים ולטבלה
+   ========================================================= */
+:root { --glass: rgba(255,255,255,.55); --glass-2: rgba(255,255,255,.72); --glass-line: rgba(255,255,255,.65); --odd: rgba(19,38,59,.03); --rh: rgba(244,247,252,.7);
+  --glass-shadow: 0 1px 0 rgba(255,255,255,.6) inset, 0 20px 44px -28px rgba(19,38,59,.45); --blur: 18px; --hero-a: #F4F7FC; --hero-b: #DCE4EF; }
+body { background: var(--bg); color: var(--ink); }
+.card, :root[data-theme="dark"] .card, .scan-card, :root[data-theme="dark"] .scan-card, .hh-next, :root[data-theme="dark"] .hh-next, .hh-stats > div, :root[data-theme="dark"] .hh-stats > div {
+  background: var(--glass) !important; -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5); backdrop-filter: blur(var(--blur)) saturate(1.5);
+  border: 1px solid var(--glass-line) !important; box-shadow: var(--glass-shadow) !important; }
+.kpis > *, .pcard, .dash-grid > * { border-radius: 20px !important; }
+/* הטבלה: זכוכית */
+.grid-host { background: var(--glass) !important; -webkit-backdrop-filter: blur(var(--blur)) saturate(1.4); backdrop-filter: blur(var(--blur)) saturate(1.4);
+  border: 1px solid var(--glass-line) !important; border-radius: 18px !important; box-shadow: var(--glass-shadow); }
+.grid-head, .gh-corner, :root[data-theme="dark"] .grid-head, :root[data-theme="dark"] .gh-corner { background: var(--glass-2) !important; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-color: var(--line-2) !important; }
+.gr.odd .gc, :root[data-theme="dark"] .gr.odd .gc { background: var(--odd); }
+.rh, :root[data-theme="dark"] .rh { background: var(--rh) !important; }
+.gr, :root[data-theme="dark"] .gr { border-bottom-color: var(--line-2); }
+.gc, :root[data-theme="dark"] .gc { color: var(--ink); text-shadow: none; border-left-color: var(--line-2); }
+.gc.t-date, :root[data-theme="dark"] .gc.t-date { color: var(--ink-2); }
+.gh, :root[data-theme="dark"] .gh { color: var(--ink); }
+.gr:hover .gc { background-color: var(--sel); }
+/* סרגל עליון, תפריטים, חלונות */
+.topbar, .tabs-bar, header.top { background: var(--glass-2) !important; -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); border-color: var(--line-2) !important; }
+.modal, .menu, .colp { background: var(--glass-2) !important; -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); border: 1px solid var(--glass-line) !important; color: var(--ink); }
+.toolbar .search, .toolbar input[type=search], .btn-soft, .icon-btn, .seg { background: var(--glass) ; border-color: var(--line) ; }
+/* פתיחה וכרטיס כהה */
+.home-hero.bleed, :root[data-theme="dark"] .home-hero.bleed { background: radial-gradient(1100px 500px at 70% 20%, var(--hero-a), transparent 70%), linear-gradient(160deg, var(--bg), var(--hero-b)) !important; border-color: var(--line-2) !important; }
+.hh-title, :root[data-theme="dark"] .hh-title { background: linear-gradient(120deg, var(--ink) 40%, var(--accent)); -webkit-background-clip: text; background-clip: text; }
+.hh-stats b { color: var(--ink); } .hh-stats > div:nth-child(3) b { color: var(--accent); }
+.hero { background: linear-gradient(135deg, var(--night), var(--night-2)) !important; }
+.btn-primary { background: var(--c1) !important; color: #fff !important; box-shadow: 0 10px 24px -14px rgba(var(--c1-rgb), .9); }
+.btn-primary:hover { background: color-mix(in srgb, var(--c1) 85%, var(--accent)) !important; }
+.ship { color: var(--accent-2); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.tab.on, .tabs .tab.active { border-color: var(--accent) !important; }
+.studio .rim { background: radial-gradient(closest-side, rgba(var(--c3-rgb), .16), transparent 70%); }
+.studio .fill { background: radial-gradient(closest-side, rgba(var(--c3-rgb), .12), transparent 70%); }
+.pal-mode { margin-bottom: 14px; }
+body, :root[data-theme="dark"] body { background: linear-gradient(160deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 92%, var(--ink)) 100%) fixed !important; }
+.ship, :root[data-theme="dark"] .ship { color: var(--accent-2); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.statusbar, :root[data-theme="dark"] .statusbar { background: var(--glass-2) !important; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); color: var(--ink-3); border-top: 1px solid var(--line-2); }
+/* ערכת הצבעים גוברת על כל גוון קבוע קודם (בהיר וכהה) */
+:root .grid-host, :root[data-theme="dark"] .grid-host { background: var(--glass) !important; border-color: var(--glass-line) !important; }
+:root .grid-head, :root .gh-corner, :root[data-theme="dark"] .grid-head, :root[data-theme="dark"] .gh-corner { background: var(--glass-2) !important; }
+:root .rh, :root[data-theme="dark"] .rh { background: var(--rh) !important; color: var(--ink-3); }
+:root .gc.frz, :root[data-theme="dark"] .gc.frz, :root .gr.odd .gc.frz, :root[data-theme="dark"] .gr.odd .gc.frz { background: color-mix(in srgb, var(--surface) 92%, transparent); }
+:root .gr:hover .gc, :root[data-theme="dark"] .gr:hover .gc { background-color: var(--sel); }
+:root .gr.rsel .gc.virtual, :root[data-theme="dark"] .gr.rsel .gc.virtual { background: var(--sel); }
+:root .topbar, :root[data-theme="dark"] .topbar { background: var(--glass-2) !important; }
+:root .menu, :root .modal, :root .prog-card, :root .colp, :root .colp-side, :root .col-search,
+:root[data-theme="dark"] .menu, :root[data-theme="dark"] .modal, :root[data-theme="dark"] .prog-card, :root[data-theme="dark"] .colp, :root[data-theme="dark"] .colp-side, :root[data-theme="dark"] .col-search { background: var(--glass-2) !important; border-color: var(--glass-line) !important; }
+:root .tip, :root .toast, :root .busy, :root[data-theme="dark"] .tip, :root[data-theme="dark"] .toast, :root[data-theme="dark"] .busy { background: var(--night) !important; color: #fff; border-color: transparent !important; }
+:root .gate-form .form-card, :root[data-theme="dark"] .gate-form .form-card { background: var(--glass) !important; }
+:root .tab.on, :root:not([data-theme="dark"]) .tab.on, :root[data-theme="dark"] .tab.on { background: var(--surface) !important; color: var(--ink) !important; border-color: color-mix(in srgb, var(--accent) 45%, transparent) !important; }
+:root .tab:not(.on):hover, :root:not([data-theme="dark"]) .tab:not(.on):hover { background: var(--surface) !important; color: var(--ink) !important; border-color: var(--line) !important; }
+:root .user-btn, :root:not([data-theme="dark"]) .user-btn { background: var(--glass); color: var(--ink); border: 1px solid var(--line); }
+:root .gate-caption, :root:not([data-theme="dark"]) .gate-caption { color: var(--ink); }
+.hours input, .users-t select, :root[data-theme="dark"] .hours input, :root[data-theme="dark"] .users-t select { background: var(--glass); }
+:root .gh.frz, :root[data-theme="dark"] .gh.frz { background: var(--glass-2); }
+:root .gh.hl, :root .rh.hl, :root[data-theme="dark"] .gh.hl, :root[data-theme="dark"] .rh.hl { background: var(--accent-soft) !important; color: var(--accent-2); }
+:root .seg button.on, :root .seg.sub button.on, :root[data-theme="dark"] .seg button.on { background: var(--surface) !important; color: var(--accent-2) !important; }
