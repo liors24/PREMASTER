@@ -199,14 +199,17 @@
   /** ארבע הספרות האחרונות: של רצף הספרות הראשון (0948321110/NIT → 1110), אחרת 4 התווים האחרונים */
   D.last4 = (v) => { const s0 = String(v ?? '').trim(); const m = /\d{4,}/.exec(s0); if (m) return m[0].slice(-4); const a = s0.replace(/[^0-9A-Za-z]/g, ''); return a.slice(-4) || '0000'; };
   D.unitStart = () => (Store.db.settings.unitStart === 0 ? 0 : 1);
-  D.shipCode = (r) => {
+  /** קוד שורה: L + שורת ההזמנה, ו-S + מספר הפיצול (L3, L3S1, ובלי שורה: LS1) */
+  D.lineCode = (r) => { const line = String(r.c.r_line ?? '').trim(); const split = String(r.c.r_split ?? '').trim(); return 'L' + line + (split ? 'S' + split : ''); };
+  /** מס' סידורי: טווח היחידות אצל הספק (001-010) */
+  D.serialOf = (r) => {
     const c = r.c; const total = Math.max(D.numOf(c.r_ordqty) || 0, D.numOf(c.r_to) || 0);
-    const w = Math.max(2, String(Math.max(total, 1)).length);
+    const w = Math.max(3, String(Math.max(total, 1)).length);
     const pad = (n) => (n === '' || n == null || isNaN(+n) ? ''.padStart(w, '0') : String(Math.max(0, Math.round(+n))).padStart(w, '0'));
-    const line = String(c.r_line ?? '').trim() || '0';
-    const split = String(c.r_split ?? '').trim();
-    return `${D.supplierCode(c.r_sup)}-${D.last4(c.r_po)}-${D.last4(c.r_pn)}-${pad(c.r_from)}-${pad(c.r_to)}-L${line}${split ? '.' + split : ''}`;
+    return `${pad(c.r_from)}-${pad(c.r_to)}`;
   };
+  /** SHIP CODE: ספק - 4 ספרות מק"ט - 4 ספרות הזמנה - מס' סידורי - קוד שורה  (PAR-2810-4711-001-010-LS1) */
+  D.shipCode = (r) => `${D.supplierCode(r.c.r_sup)}-${D.last4(r.c.r_pn)}-${D.last4(r.c.r_po)}-${D.serialOf(r)}-${D.lineCode(r)}`;
   /**
    * כל שורת הזמנה בגיליון מעקב האספקות מקבלת לפחות באץ' אחד (אוטומטי: כל הכמות, בתאריך האספקה).
    * באץ' אוטומטי מתעדכן לפי ההזמנה כל עוד לא שינו אותו ידנית. אחר כך: מספור יחידות רץ וקוד SHIP CODE לכל באץ'.

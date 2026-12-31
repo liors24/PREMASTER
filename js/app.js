@@ -540,7 +540,7 @@
     const st = new WeakMap();
     document.addEventListener('wheel', (e) => {
       if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      const v = e.target.closest && e.target.closest('.view'); if (!v || e.target.closest('.grid-area, .modal, .menu, .colp, .plan-scroll, .preview, textarea, select')) return;
+      const v = e.target.closest && e.target.closest('.view'); if (!v || e.target.closest('.grid-area, .modal, .menu, .colp, .plan-scroll, .sp-wrap, .preview, textarea, select')) return;
       if (v.scrollHeight <= v.clientHeight) return;
       e.preventDefault();
       let s0 = st.get(v); if (!s0) { s0 = { target: v.scrollTop, raf: 0 }; st.set(v, s0); }
@@ -590,7 +590,7 @@
     if (location.hash === '#delayed') { history.replaceState(null, '', location.pathname + location.search); setTimeout(openDelayed, 300); }
   }
   const FIXED = ['home', 'main', 'bom', 'recv', 'sup'];
-  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable', recv: 'rtable', sup: 'stable' };
+  const DEFAULT_SUB = { home: 'home', main: 'orders', bom: 'bomtable', recv: 'rship', sup: 'stable' };
   const isSheetTab = (t) => String(t || '').startsWith('x:');
   function go(tab, sub) {
     S.route = { tab, sub: sub || DEFAULT_SUB[tab] || (S.route.tab === tab ? S.route.sub : 'dashboard') };
@@ -909,7 +909,7 @@
       home: [],
       main: [['orders', 'table', 'טבלת הזמנות'], ['odash', 'chart', 'דשבורד הזמנות']],
       bom: [['bomtable', 'table', 'טבלת BOM'], ['bdash', 'chart', 'דשבורד BOM']],
-      recv: [['rtable', 'table', "באצ'ים ו-SHIP CODE"], ['rscan', 'scan', 'זיהוי בקבלה'], ['rplan', 'calendar', 'פריסה חודשית ושנתית'], ['rdash', 'chart', 'דשבורד'], ['rbom', 'layers', 'BOM מול קבלות']],
+      recv: [['rship', 'calendar', 'פריסה ו-SHIP CODE'], ['rtable', 'table', "עריכת באצ'ים"], ['rscan', 'scan', 'זיהוי בקבלה'], ['rplan', 'calendar', 'פריסה חודשית ושנתית'], ['rdash', 'chart', 'דשבורד'], ['rbom', 'layers', 'BOM מול קבלות']],
       sup: [['stable', 'table', 'ספקים']],
     };
     const subs = p ? [['dashboard', 'chart', 'דשבורד משולב'], ['orders', 'table', 'הזמנות'], ['bom', 'layers', 'BOM'], ['recv', 'box', 'קבלת סחורה'], ['rbomp', 'layers', 'BOM מול קבלות']] : SUBS[S.route.tab];
@@ -933,6 +933,7 @@
     else if (sub === 'dashboard') renderDashboard(v, p);
     else if (sub === 'rtable') renderReceipts(v, null);
     else if (sub === 'rscan') renderReceiptScan(v);
+    else if (sub === 'rship') renderShipPlan(v);
     else if (sub === 'rplan') renderReceiptPlan(v);
     else if (sub === 'stable') renderSuppliers(v);
     else if (sub === 'recv') renderReceipts(v, p);
@@ -1768,6 +1769,132 @@
       </section>`;
   }
 
+  /* ================= פריסה ו-SHIP CODE (כמו בגיליון האקסל) ================= */
+  const HMON = ['ינו', 'פבר', 'מרץ', 'אפר', 'מאי', 'יונ', 'יול', 'אוג', 'ספט', 'אוק', 'נוב', 'דצמ'];
+  function shipPlanData() {
+    D.syncBatches();
+    const m = D.mapping();
+    const orders = new Map(Store.rows('orders').map((o) => [o.id, o]));
+    const rows = Store.rows('receipts');
+    // "סופק" לכל באץ': הכמות שסופקה בשורת ההזמנה מתחלקת על הבאצ'ים לפי הסדר (העודף על האחרון)
+    const groups = new Map();
+    for (const r of rows) { const k = r.ord || ('#' + r.c.r_po + '|' + r.c.r_line + '|' + r.c.r_pn); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+    const sup = new Map();
+    for (const list of groups.values()) {
+      list.sort((a, b) => (+a.c.r_split || 0) - (+b.c.r_split || 0) || (+a.c.r_bno || 0) - (+b.c.r_bno || 0) || (a.o || 0) - (b.o || 0));
+      const o = list[0].ord ? orders.get(list[0].ord) : null;
+      const recvSum = list.reduce((a, r) => a + (D.isReceived(r) ? D.numOf(r.c.r_qty) || 0 : 0), 0);
+      let left = Math.max(o && m.qtySupplied ? D.numOf(o.c[m.qtySupplied]) || 0 : 0, recvSum);
+      list.forEach((r, i) => {
+        const q = D.numOf(r.c.r_qty) || 0;
+        let g = i === list.length - 1 ? left : Math.min(q, left);
+        if (D.isReceived(r) && g < q) g = q;
+        g = Math.max(0, g); left = Math.max(0, left - g); sup.set(r.id, g);
+      });
+    }
+    const mpCol = Store.columns('orders').find((c) => /^מק["'״]?ט\s*M/i.test(c.name) || /^מקט\s*M/i.test(c.name));
+    return { rows, orders, sup, m, mpCol };
+  }
+  function renderShipPlan(v) {
+    const { rows, orders, sup, m, mpCol } = shipPlanData();
+    const sups = [...new Set(rows.map((r) => String(r.c.r_sup || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he'));
+    if (S.spSup && !sups.includes(S.spSup)) S.spSup = '';
+    const years = rows.map((r) => +String(r.c.r_eta || '').slice(0, 4)).filter((y) => y > 1990);
+    const y0 = Math.min(2026, ...years), y1 = Math.max(2029, ...years);
+    const months = []; for (let y = y0; y <= y1; y++) for (let i = 0; i < 12; i++) months.push({ y, i, key: `${y}-${String(i + 1).padStart(2, '0')}` });
+    const todayKey = D.today().slice(0, 7);
+    v.innerHTML = `
+      <div class="sp-top">
+        <div class="sp-stats" id="spStats"></div>
+        <label class="sp-sup"><span>ספק להצגה</span><select id="spSup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === S.spSup ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+        <label class="search">${icon('search', 15)}<input type="search" id="spQ" placeholder="חיפוש SHIP CODE, הזמנה, מק״ט…" value="${esc(S.spQ || '')}"></label>
+        <div class="tb-group"><button class="btn btn-primary magnetic" id="spSplit">${icon('plus', 16)}<span>פיצול לבאצ'ים</span></button><button class="btn btn-soft" id="spExp">${icon('download', 16)}<span>ייצוא לאקסל</span></button><button class="btn btn-soft" id="spToday">${icon('calendar', 16)}<span>לחודש הנוכחי</span></button></div>
+      </div>
+      <div class="sp-wrap card" id="spWrap"><table class="sp" id="spT"></table></div>`;
+    const cols = [
+      ['chk', 'סופק ✓', 'c-chk'], ['sup', 'ספק', 'c-sup'], ['po', "מס' הזמנה", 'c-po'], ['pn', "מס' פריט", 'c-pn'], ['desc', 'תיאור', 'c-desc'],
+      ['lc', 'קוד שורה', 'c-lc'], ['ser', "מס' סידורי", 'c-ser'], ['ship', 'SHIP CODE', 'c-ship'], ['req', 'דרוש', 'c-n'], ['got', 'סופק', 'c-n'], ['bal', 'יתרה', 'c-n'],
+      ['pct', '% אספקה לשורה', 'c-pct'], ['eta', 'תאריך אספקה', 'c-eta'], ['st', 'סטטוס', 'c-st'], ['proj', 'פרויקט', 'c-proj'],
+    ].concat(mpCol ? [['mp', mpCol.name, 'c-mp']] : []);
+    const draw = () => {
+      const q = (S.spQ || '').trim().toLowerCase();
+      const list = rows.filter((r) => (!S.spSup || String(r.c.r_sup || '').trim() === S.spSup) && (!q || [r.c.r_ship, r.c.r_po, r.c.r_pn, r.c.r_desc, r.c.r_sup, r.c.r_proj].some((x) => String(x || '').toLowerCase().includes(q))))
+        .sort((a, b) => String(a.c.r_sup || '').localeCompare(String(b.c.r_sup || ''), 'he') || String(a.c.r_po || '').localeCompare(String(b.c.r_po || '')) || (+a.c.r_line || 0) - (+b.c.r_line || 0) || (+a.c.r_split || 0) - (+b.c.r_split || 0) || (+a.c.r_from || 0) - (+b.c.r_from || 0));
+      const M = new Map(months.map((x) => [x.key, { req: 0, got: 0, n: 0 }]));
+      let tReq = 0, tGot = 0, late = 0;
+      for (const r of list) {
+        const q0 = D.numOf(r.c.r_qty) || 0, g = sup.get(r.id) || 0; tReq += q0; tGot += Math.min(g, q0);
+        if (D.receiptState(r) === 'late') late++;
+        const mm = M.get(String(r.c.r_eta || '').slice(0, 7)); if (mm) { mm.req += q0; mm.got += g; mm.n++; }
+      }
+      $('#spStats').innerHTML = `<b>${fmtN(list.length)}</b> באצ'ים מוצגים<i></i>דרוש: <b>${fmtN(tReq)}</b><i></i>סופק: <b>${fmtN(tGot)}</b><i></i><b>${tReq ? Math.round((tGot / tReq) * 100) : 0}%</b> אספקה<i></i>באיחור: <b class="${late ? 'late' : ''}">${fmtN(late)}</b>`;
+      const yHead = []; for (let y = y0; y <= y1; y++) yHead.push(`<th colspan="12" class="sp-y${y === y0 ? '' : ' ystart'}"><span>${y}</span></th>`);
+      const qHead = months.filter((x) => x.i % 3 === 0).map((x) => `<th colspan="3" class="sp-q${x.i === 0 && x.y !== y0 ? ' ystart' : ''}">Q${x.i / 3 + 1}</th>`).join('');
+      const mHead = months.map((x) => `<th class="sp-m${x.i === 0 && x.y !== y0 ? ' ystart' : ''}${x.key === todayKey ? ' now' : ''}" data-mk="${x.key}">${HMON[x.i]}</th>`).join('');
+      const N = cols.length;
+      const sumRow = (label, k) => `<tr class="sp-sum"><th colspan="${N}" class="sp-sum-l">${label}</th>${months.map((x) => { const val = M.get(x.key)[k]; return `<td class="${x.i === 0 && x.y !== y0 ? 'ystart' : ''}${x.key === todayKey ? ' now' : ''}">${val ? fmtN(val) : ''}</td>`; }).join('')}</tr>`;
+      const cell = (r, k) => {
+        const c = r.c; const q0 = D.numOf(c.r_qty) || 0; const g = sup.get(r.id) || 0;
+        switch (k) {
+          case 'chk': return `<td class="c-chk"><input type="checkbox" data-recv="${r.id}" ${D.isReceived(r) ? 'checked' : ''} ${D.can('receive') ? '' : 'disabled'} aria-label="התקבל"></td>`;
+          case 'sup': return `<td class="c-sup" title="${esc(c.r_sup)}">${esc(c.r_sup || '')}</td>`;
+          case 'po': return `<td class="c-po">${esc(c.r_po || '')}</td>`;
+          case 'pn': return `<td class="c-pn">${esc(c.r_pn || '')}</td>`;
+          case 'desc': return `<td class="c-desc" title="${esc(c.r_desc)}">${esc(c.r_desc || '')}</td>`;
+          case 'lc': return `<td class="c-lc">${esc(D.lineCode(r))}</td>`;
+          case 'ser': return `<td class="c-ser">${esc(D.serialOf(r))}</td>`;
+          case 'ship': return `<td class="c-ship"><button type="button" class="ship" data-copy="${esc(c.r_ship)}" title="העתקה">${esc(c.r_ship)}</button></td>`;
+          case 'req': return `<td class="c-n">${fmtN(q0)}</td>`;
+          case 'got': return `<td class="c-n">${g ? fmtN(g) : ''}</td>`;
+          case 'bal': return `<td class="c-n">${fmtN(Math.max(0, q0 - g))}</td>`;
+          case 'pct': { const p = q0 ? Math.round((g / q0) * 100) : 0; return `<td class="c-pct"><span class="pbar ${p >= 100 ? 'full' : p > 0 ? 'part' : 'none'}" style="--p:${Math.min(100, p)}%"><b>${p}%</b></span></td>`; }
+          case 'eta': return `<td class="c-eta">${esc(Grid.util.fmtDate(String(c.r_eta || '')) || '')}</td>`;
+          case 'st': { const o = r.ord && orders.get(r.ord); const raw = o && m.status ? String(o.c[m.status] || '') : ''; const st = D.receiptState(r); return `<td class="c-st"><span class="chip c-${D.RSTATE[st].cls}">${esc(raw || D.RSTATE[st].label)}</span></td>`; }
+          case 'proj': return `<td class="c-proj">${esc(c.r_proj || '')}</td>`;
+          case 'mp': { const o = r.ord && orders.get(r.ord); return `<td class="c-mp">${esc(o ? o.c[mpCol.id] || '' : '')}</td>`; }
+        }
+        return '<td></td>';
+      };
+      const body = list.map((r) => {
+        const mk = String(r.c.r_eta || '').slice(0, 7); const st = D.receiptState(r);
+        return `<tr data-id="${r.id}" class="st-${st}">${cols.map(([k]) => cell(r, k)).join('')}${months.map((x) => `<td class="sp-d${x.i === 0 && x.y !== y0 ? ' ystart' : ''}${x.key === todayKey ? ' now' : ''}">${x.key === mk ? `<span class="dot d-${st}" title="${esc(Grid.util.fmtDate(String(r.c.r_eta)))} · ${fmtN(D.numOf(r.c.r_qty) || 0)} יח'"></span>` : ''}</td>`).join('')}</tr>`;
+      }).join('');
+      $('#spT').innerHTML = `<thead>
+        <tr class="sp-h1"><th colspan="${N}" class="sp-corner" rowspan="3"></th>${yHead.join('')}</tr>
+        <tr class="sp-h2">${qHead}</tr>
+        <tr class="sp-h3">${mHead}</tr>
+        <tr class="sp-h4">${cols.map(([k, l, cls]) => `<th class="${cls}">${esc(l)}</th>`).join('')}<th colspan="${months.length}" class="sp-tl"></th></tr>
+        ${sumRow('דרוש בחודש', 'req')}${sumRow("סופק מתוך הבאצ'ים של החודש", 'got')}${sumRow("באצ'ים בחודש", 'n')}
+      </thead><tbody>${body || `<tr><td colspan="${N + months.length}" class="sp-empty">אין באצ'ים להצגה. ייבא את גיליון מעקב האספקות בלשונית "הזמנות" — כל שורה תקבל באץ' ו-SHIP CODE לבד.</td></tr>`}</tbody>`;
+      $('#spT').querySelectorAll('[data-recv]').forEach((cb) => (cb.onchange = () => {
+        const r = Store.rowById('receipts', cb.dataset.recv); if (!r) return;
+        r.c.r_recv = cb.checked ? true : ''; if (!cb.checked) { r.c.r_rdate = ''; r.c.r_rby = ''; }
+        Store.touch(r); D.afterReceiptsChange(); Store.commit(); renderTabs(); renderShipPlan(v);
+      }));
+      $('#spT').querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy).then(() => UI.toast('הקוד הועתק: ' + b.dataset.copy, 'ok'), () => {}); }));
+    };
+    draw();
+    const wrap = $('#spWrap');
+    const toNow = () => { const th = wrap.querySelector(`[data-mk="${todayKey}"]`); if (!th) return; const po = wrap.querySelector('.sp-h4 .c-po'); const fr = po ? po.getBoundingClientRect().left : wrap.getBoundingClientRect().right; const r = th.getBoundingClientRect(); wrap.scrollLeft += r.right - (fr - 34 * 2); };
+    $('#spSup').onchange = (e) => { S.spSup = e.target.value; draw(); };
+    $('#spQ').addEventListener('input', debounce((e) => { S.spQ = e.target.value; draw(); }, 180));
+    $('#spSplit').onclick = () => shipmentDialog();
+    $('#spToday').onclick = toNow;
+    $('#spExp').onclick = () => {
+      const q = (S.spQ || '').trim().toLowerCase();
+      const list = [...$('#spT').querySelectorAll('tbody tr[data-id]')].map((tr) => Store.rowById('receipts', tr.dataset.id)).filter(Boolean);
+      const header = cols.map((c) => c[1].replace(' ✓', '')).concat(months.map((x) => `${HMON[x.i]} ${String(x.y).slice(2)}`));
+      const data = list.map((r) => { const q0 = D.numOf(r.c.r_qty) || 0, g = sup.get(r.id) || 0; const o = r.ord && orders.get(r.ord); const mk = String(r.c.r_eta || '').slice(0, 7);
+        const base = { chk: D.isReceived(r) ? true : '', sup: r.c.r_sup, po: r.c.r_po, pn: r.c.r_pn, desc: r.c.r_desc, lc: D.lineCode(r), ser: D.serialOf(r), ship: r.c.r_ship, req: q0, got: g, bal: Math.max(0, q0 - g), pct: q0 ? g / q0 : 0, eta: r.c.r_eta, st: (o && m.status ? o.c[m.status] : '') || D.RSTATE[D.receiptState(r)].label, proj: r.c.r_proj, mp: o && mpCol ? o.c[mpCol.id] : '' };
+        return cols.map((c) => base[c[0]] ?? '').concat(months.map((x) => (x.key === mk ? '●' : ''))); });
+      const types = cols.map((c) => (c[0] === 'chk' ? 'check' : ['req', 'got', 'bal'].includes(c[0]) ? 'number' : c[0] === 'pct' ? 'pct' : c[0] === 'eta' ? 'date' : 'text')).concat(months.map(() => 'text'));
+      const u = D.me();
+      download(XlsxLite.writeXlsx([{ name: 'פריסה ו-SHIP CODE', title: 'פריסת אספקות ו-SHIP CODE', subtitle: `${S.spSup || 'כל הספקים'} · ${fmtN(list.length)} באצ'ים · יוצא ${fmtDateTime(Date.now())}${u ? ' ע"י ' + u.first + ' ' + u.last : ''}`, header, rows: data, types,
+        style: (ri, ci, val) => { const k = cols[ci] && cols[ci][0]; if (k === 'ship') return 'bold'; if (k === 'pct') return val >= 1 ? 'good' : val > 0 ? 'warn' : null; if (!k && val) return 'purple'; return null; },
+        widths: cols.map((c) => ({ desc: 200, sup: 170, ship: 230 }[c[0]] || 96)).concat(months.map(() => 36)) }]), `פריסה-ו-SHIP-CODE-${D.today()}.xlsx`);
+    };
+  }
+
   /* ================= SHIP CODE: זיהוי בקבלת סחורה ================= */
   function renderReceiptScan(v) {
     D.syncBatches();
@@ -1775,7 +1902,7 @@
     v.innerHTML = `
       <section class="scan-hero card">
         <div class="scan-in"><span class="scan-ic">${icon('scan', 26)}</span>
-          <input id="scanQ" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="SID-6416-8250-01-08-L3" aria-label="SHIP CODE">
+          <input id="scanQ" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="PAR-2810-4711-001-010-LS1" aria-label="SHIP CODE">
           <button class="btn btn-primary magnetic" id="scanGo">${icon('search', 16)}<span>זיהוי</span></button></div>
         <p class="muted">סורקים או מקלידים את הקוד שעל המשלוח (גם חלק ממנו). המערכת מראה לאיזו הזמנה, פריט ובאץ' הוא שייך — ואפשר לסמן "התקבל" מכאן.</p>
       </section>
