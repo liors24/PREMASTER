@@ -490,8 +490,10 @@
       const key = norm(c.name);
       const match = (x) => x.coreKey === c.name || (!x.coreKey && x.name && pkBase(x.name) === key);
       let p = all.find((x) => !x.deleted && match(x)) || all.find((x) => x.coreKey === c.name);
-      if (!p) { p = { id: 'core-' + c.name.toLowerCase(), name: c.name, coreKey: c.name, order: i - 100, color: D.PROJECT_COLORS[i % D.PROJECT_COLORS.length], createdAt: 1, updatedAt: Store.now(), core: true }; all.push(p); changed = true; }
+      if (!p) { p = { id: 'core-' + c.name.toLowerCase(), name: `פרויקט ${i + 1}`, nm2: 1, coreKey: c.name, order: i - 100, color: D.PROJECT_COLORS[i % D.PROJECT_COLORS.length], createdAt: 1, updatedAt: Store.now(), core: true }; all.push(p); changed = true; }
       else if (p.deleted || p.coreKey !== c.name || p.order !== i - 100 || !p.name) { p.deleted = false; p.core = true; p.coreKey = c.name; p.order = i - 100; if (!p.name) p.name = c.name; Store.touch(p); changed = true; }
+      // הלשוניות המרכזיות בלי שם קבוע: "פרויקט 1/2/3" עד שהמשתמש נותן שם (הניתוב נשאר לפי 175 / FX / S9)
+      if (!p.nm2) { if (!p.name || p.name === c.name) p.name = `פרויקט ${i + 1}`; p.nm2 = 1; Store.touch(p); changed = true; }
     });
     // כפילויות (שני מכשירים במקביל, או שם שמנותב ללשונית מרכזית): משאירים אחת
     const seen = new Map();

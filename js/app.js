@@ -513,6 +513,7 @@
         <div class="brand">${fanSvg(26)}<div><b>מעקב הזמנות</b><span>רכש · ${esc(D.roleLabel(u.role))}</span></div></div>
         <nav class="tabs" id="tabs" role="tablist" aria-label="לשוניות"></nav>
         <div class="top-actions">
+          <button class="icon-btn pal-btn" id="palBtn" type="button" aria-label="צבעי האפליקציה" title="צבעי האפליקציה"><span class="pal-dots"><i></i><i></i><i></i></span></button>
           <button class="icon-btn theme-btn" id="themeBtn" type="button" aria-label="מצב כהה / בהיר" title="מצב כהה / בהיר">${icon(Theme.current() === 'dark' ? 'sun' : 'moon', 18)}</button>
           <button class="icon-btn theme-btn" id="installBtn" type="button" hidden aria-label="התקנה כאפליקציה" title="התקנה כאפליקציה במחשב">${icon('download', 18)}</button>
           <button class="sync-pill" id="syncPill" type="button" title="סנכרון"></button>
@@ -526,6 +527,8 @@
     $('#userBtn').addEventListener('click', (e) => userMenu(e.currentTarget));
     $('#syncPill').addEventListener('click', () => Store.syncNow());
     $('#themeBtn').addEventListener('click', (e) => Theme.toggle(e.currentTarget));
+    $('#palBtn').addEventListener('click', paletteDialog);
+    ensureEngineSheets();
     D.ensureBomSchema(); D.ensureReceiptsSchema(); D.ensureSuppliersSchema();
     D.syncProjects();
     renderTabs();
@@ -2456,13 +2459,7 @@
       <div class="pgrid">${ps.map((p, i) => projectCard(p, i)).join('')}</div>`;
     bindKpiToOrders(v, 'main'); bindOnboard(v); bindCommon(v); bindHomeHero(v);
   }
-  /* ---------- פתיחה: מנוע תלת-ממדי בתאורת סטודיו, ברוחב מלא ---------- */
-  function engine3d() {
-    const N = 36; let panels = '', blades = '';
-    for (let i = 0; i < N; i++) panels += `<i style="--a:${(360 / N) * i}deg"></i>`;
-    for (let i = 0; i < 18; i++) blades += `<b style="--a:${20 * i}deg"></b>`;
-    return `<div class="eng3d" aria-hidden="true"><div class="eng-rig"><div class="nacelle">${panels}</div><div class="lip"></div><div class="fan">${blades}</div><div class="spinner"></div><div class="core-glow"></div></div><div class="eng-floor"></div></div>`;
-  }
+  /* ---------- פתיחה ברוחב מלא ---------- */
   function homeHero(s, rcv) {
     const u = D.me();
     const hrs = new Date().getHours();
@@ -2477,20 +2474,37 @@
           <div><b>${fmtN(s.delayed)}</b><span>בעיכוב</span></div>
           <div><b>${fmtN(rcv.week)}</b><span>באצ'ים השבוע</span></div>
         </div>
-        <div class="hh-act"><button class="btn btn-primary magnetic" data-go="main">${icon('table', 16)}<span>לטבלת ההזמנות</span></button><button class="btn btn-soft magnetic" data-go="recv">${icon('truck', 16)}<span>SHIP CODE</span></button></div>
+        <div class="hh-act"><button class="btn btn-soft magnetic" data-pal>${icon('palette', 16)}<span>צבעי האפליקציה</span></button><button class="btn btn-primary magnetic" data-go="main">${icon('table', 16)}<span>לטבלת ההזמנות</span></button><button class="btn btn-soft magnetic" data-go="recv">${icon('truck', 16)}<span>SHIP CODE</span></button></div>
       </div>
-      <div class="hh-stage">${engine3d()}</div>
+      <div class="hh-next">${upcomingBatches()}</div>
     </section>`;
+  }
+  function upcomingBatches() {
+    const today = D.today();
+    const list = Store.rows('receipts').filter((r) => !D.isReceived(r) && r.c.r_eta).sort((a, b) => String(a.c.r_eta).localeCompare(String(b.c.r_eta))).slice(0, 6);
+    return `<header><b>הבאצ'ים הבאים</b><button class="link-btn" data-go="recv">לכל הבאצ'ים</button></header>${list.length ? `<ul>${list.map((r) => `<li class="${String(r.c.r_eta) < today ? 'late' : ''}"><span class="ship">${esc(r.c.r_ship)}</span><span class="hn-m">${esc(r.c.r_sup || '')} · ${fmtN(D.numOf(r.c.r_qty) || 0)} יח'</span><em>${esc(Grid.util.fmtDate(String(r.c.r_eta)))}</em></li>`).join('')}</ul>` : '<p class="muted">אין באצ\'ים פתוחים.</p>'}`;
   }
   function bindHomeHero(v) {
     const h = v.querySelector('.home-hero'); if (!h) return;
     h.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    const rig = h.querySelector('.eng-rig');
-    if (rig && !matchMedia('(prefers-reduced-motion: reduce)').matches) h.addEventListener('pointermove', (e) => {
-      const r = h.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
-      rig.style.setProperty('--ry', (x * 26).toFixed(1) + 'deg'); rig.style.setProperty('--rx', (-y * 14).toFixed(1) + 'deg');
-      h.style.setProperty('--lx', (50 + x * 30) + '%'); h.style.setProperty('--ly', (30 + y * 20) + '%');
-    });
+    const pb = h.querySelector('[data-pal]'); if (pb) pb.onclick = paletteDialog;
+  }
+  /** שני גיליונות "40 מנועים" קבועים (מזהה קבוע — לא נוצרים כפולים בין מכשירים) */
+  function ensureEngineSheets() {
+    if (!(D.can('add') || D.can('admin'))) return;
+    const all = Store.db.sheets ||= [];
+    const hasEngines = all.some((x) => x.kind === 'engines');
+    let ch = false;
+    const mk = (id, name, order) => {
+      const tid = id + '-t';
+      const sh = { id, name, kind: 'engines', order, tables: [{ id: tid, name: 'טבלה 1' }], engines: 40, createdAt: Store.now() };
+      Store.touch(sh); all.push(sh);
+      Store.db.datasets['x_' + tid] ||= { columns: ENGINE_COLS().map((c, i) => Store.touch(Object.assign({ order: i }, c))), rows: [] };
+      ch = true;
+    };
+    if (!hasEngines) mk('eng-1', '40 מנועים', 1);
+    if (!all.some((x) => x.id === 'eng-2')) mk('eng-2', '40 מנועים 2', 2);
+    if (ch) { Store.commit(); renderTabs(); }
   }
   function projectCard(p, i) {
     const s = D.stats(D.projectRows(p), S.newDays);
